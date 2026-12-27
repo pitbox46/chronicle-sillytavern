@@ -192,6 +192,8 @@ export function mountSettingsTab() {
       }
       refreshInjection();
       emit("changed");
+      const { registerTools } = await import("../tools.js");
+      registerTools();
       const { render } = await import("./panel.js");
       render();
     } catch (err) {

@@ -264,7 +264,7 @@ function buildRequests(t) {
 }
 
 /** Deterministic post-rules for a table value (tick + periodic). */
-function applyTablePostRules(t, value, columns) {
+export function applyTablePostRules(t, value, columns) {
   for (const row of value.rows) {
     const ticked = tickRow(t, row);
     if (ticked !== row) {
@@ -483,7 +483,7 @@ function colBounds(t, col) {
 }
 
 /** Clamp a numeric answer to a column's bounds. */
-function clampColumn(col, value, fallback) {
+export function clampColumn(col, value, fallback) {
   const b = colBoundsFromCol(col);
   return clampInt(value, b.min, b.max);
 }
@@ -535,7 +535,7 @@ function serializeBullet(b) {
 }
 
 /** Age + cap a bullet list (active/locked split by rules.cap). */
-function ageAndCapBullets(t, items) {
+export function ageAndCapBullets(t, items) {
   const rules = t.config?.rules ?? {};
   const bullets = items.map(parseBullet);
   const aged = ageBullets(bullets, rules.aging ?? { by: 1, deleteAt: 10, lockedFrozen: true });
@@ -548,7 +548,7 @@ function ageAndCapBullets(t, items) {
 }
 
 /** Prune a list to max entries, preserving items with the given prefix. */
-function prunePreserving(items, max, prefix) {
+export function prunePreserving(items, max, prefix) {
   if (items.length <= max) return items;
   const kept = items.filter((i) => String(i).startsWith(prefix));
   const rest = items.filter((i) => !String(i).startsWith(prefix));

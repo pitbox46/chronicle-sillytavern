@@ -22,6 +22,7 @@ import { on, emit } from "./src/bus.js";
 import { updateAll } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
 import { markSeen } from "./src/store.js";
+import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
@@ -35,8 +36,8 @@ import { markSeen } from "./src/store.js";
     return;
   }
 
-  onEvent("APP_READY", () => { render(); refreshInjection(); });
-  onEvent("CHAT_CHANGED", () => { render(); renderCodex(); refreshInjection(); });
+  onEvent("APP_READY", () => { render(); refreshInjection(); registerTools(); });
+  onEvent("CHAT_CHANGED", () => { render(); renderCodex(); refreshInjection(); registerTools(); });
   onEvent("GENERATION_STARTED", refreshInjection); // always fresh at send time
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
@@ -51,6 +52,9 @@ import { markSeen } from "./src/store.js";
     if (!last || last.is_user || last.is_system) return;
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) return;
+    // Tools run during the main generation; if none were invoked,
+    // fall back to the batch pass (scene re-read once).
+    if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
     // Small delay so ST finishes rendering the reply first.
     setTimeout(() => emit("run-gen",
       () => updateAll((label) => emit("gen-progress", label), true)), 400);
