@@ -33,6 +33,7 @@ export function mount() {
   applyScale(genSettings().uiScale ?? 13);
   on("run-gen", (task) => runGeneration(task));
   on("gen-progress", (label) => setProgress(label));
+  on("chronicle-updated", render); // tool calls update state without a run-gen pass
   on("enabled-changed", applyEnabled);
   on("open-panel", () => { if (genSettings().enabled) toggle(true); });
   render();

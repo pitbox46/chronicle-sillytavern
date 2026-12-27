@@ -17,6 +17,7 @@ import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
 import { clampInt, rollDice, selectTable, eventFromTable, diceOutcome } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
+import { emit } from "./bus.js";
 
 /** Whether any Chronicle tool was invoked since the last reset. */
 let toolsUsed = false;
@@ -200,7 +201,7 @@ export function registerTools() {
       displayName: `Chronicle: ${t.name}`,
       description: `Update the "${t.name}" tracker. ${t.config?.genHint || ""} Call after writing prose; do not print this tracker in prose.`,
       parameters: buildParameters(t),
-      action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); return "ok"; },
+      action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); emit("chronicle-updated"); emit("codex-render"); return "ok"; },
       // Stealth: no toast per invocation (19 toasts flooded the UI).
       formatMessage: () => null,
       stealth: true,
