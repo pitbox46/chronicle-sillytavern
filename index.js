@@ -39,7 +39,8 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
   onEvent("APP_READY", () => { render(); refreshInjection(); registerTools(); });
   onEvent("CHAT_CHANGED", () => { render(); renderCodex(); refreshInjection(); registerTools(); });
   registerTools(); // boot: tools for the current chat's trackers
-  onEvent("GENERATION_STARTED", refreshInjection); // always fresh at send time
+  let justGenerated = false;
+  onEvent("GENERATION_STARTED", () => { refreshInjection(); justGenerated = true; resetToolsUsed(); });
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
 
@@ -48,6 +49,9 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
   onEvent("MESSAGE_RECEIVED", () => {
     const root = settingsRoot();
     if (!(root.enabled ?? true) || !root.gen?.autoUpdate) return;
+    // Only a freshly generated reply — never the opening greeting on chat load.
+    if (!justGenerated) return;
+    justGenerated = false;
     const chat = ctx().chat ?? [];
     const last = chat[chat.length - 1];
     if (!last || last.is_user || last.is_system) return;
@@ -55,6 +59,7 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     if (!markSeen(last)) { resetToolsUsed(); return; }
     // Tools run during the main generation; if none were invoked,
     // fall back to the batch pass (scene re-read once).
+    console.log("[Chronicle] MESSAGE_RECEIVED: toolsUsedThisTurn =", toolsUsedThisTurn());
     if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
     // Small delay so ST finishes rendering the reply first.
     setTimeout(() => emit("run-gen",
