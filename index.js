@@ -56,15 +56,18 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     const last = chat[chat.length - 1];
     if (!last || last.is_user || last.is_system) return;
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
-    if (!markSeen(last)) { resetToolsUsed(); return; }
+    if (!markSeen(last)) return;
     // MESSAGE_RECEIVED fires before runTools executes (finalizeIntermediaryMessage
-    // emits it first), so defer the flag check: tools invoke right after,
-    // then fall back to the batch only if none were invoked.
-    setTimeout(() => {
-      console.log("[Chronicle] MESSAGE_RECEIVED: toolsUsedThisTurn =", toolsUsedThisTurn());
+    // emits it first), so poll: tools invoke right after; run the batch only
+    // if no tool was invoked within the poll window.
+    let polls = 0;
+    const poll = () => {
       if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
+      if (++polls < 12) { setTimeout(poll, 300); return; }
+      console.log("[Chronicle] no tools invoked — running batch fallback");
       emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
-    }, 1500);
+    };
+    poll();
   });
 
   console.log("[Chronicle] ready.");
