@@ -13,7 +13,10 @@ import { state, persist, trackers } from "./store.js";
 /** Load a preset definition (parsed JSON) into the chat. */
 export function loadPresetDefinition(def) {
   const s = state();
-  if (!s || !def || !Array.isArray(def.trackers)) return false;
+  if (!s || !def || !Array.isArray(def.trackers)) {
+    console.error("[Chronicle] loadPresetDefinition rejected: no chat open or no trackers array");
+    return false;
+  }
   s.trackers = def.trackers.map((t) => createTracker(t.name, t.type, {
     unit: t.unit ?? "",
     genHint: t.prompt ?? "",

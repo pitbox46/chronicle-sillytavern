@@ -89,6 +89,10 @@ export async function askValue(question, hint, maxLen = 60) {
     const prompt = cfg.useInstruct ? body : `${cfg.systemPrompt}\n\n${body}`;
     const c = ctx();
     console.debug("[Chronicle] ask:\n" + prompt.slice(-600));
+    // Reasoning models spend most of the cap thinking before answering —
+    // a small cap returns empty content and generateRaw throws. The cap is
+    // a ceiling, not a target: the model stops after the short answer.
+    const cap = Math.max(maxLen, 512);
     let raw;
     try {
       raw = await c.generateRaw({
@@ -96,12 +100,12 @@ export async function askValue(question, hint, maxLen = 60) {
         systemPrompt: cfg.useInstruct ? cfg.systemPrompt : "",
         instructOverride: !cfg.useInstruct,
         quietToLoud: false,
-        responseLength: maxLen,   // hard cap — a value, not a novel
+        responseLength: cap,
       });
     } catch (err) {
       // Older positional signature: (prompt, api, instructOverride, quietToLoud, systemPrompt, responseLength)
       raw = await c.generateRaw(prompt, null, !cfg.useInstruct, false,
-        cfg.useInstruct ? cfg.systemPrompt : "", maxLen);
+        cfg.useInstruct ? cfg.systemPrompt : "", cap);
     }
     const cleaned = clean(String(raw ?? ""));
     console.debug(`[Chronicle] raw: ${JSON.stringify(String(raw ?? "").slice(0, 200))} -> cleaned: ${JSON.stringify(cleaned)}`);

@@ -146,14 +146,26 @@ export function mountSettingsTab() {
 
   wrap.querySelector("#chr-open-panel").addEventListener("click", () => emit("open-panel"));
   wrap.querySelector("#chr-open-codex").addEventListener("click", () => emit("open-codex"));
-  wrap.querySelector("#chr-load-paste").addEventListener("click", () => {
+  wrap.querySelector("#chr-load-paste").addEventListener("click", async () => {
     const raw = prompt("Paste a Chronicle preset JSON definition:");
     if (!raw) return;
     try {
-      import("../preset.js").then(({ loadPresetDefinition }) => {
-        if (loadPresetDefinition(JSON.parse(raw))) { refreshInjection(); emit("changed"); }
-      });
-    } catch { /* invalid JSON */ }
+      const def = JSON.parse(raw);
+      if (!Array.isArray(def?.trackers)) {
+        throw new Error("Not a Chronicle preset definition (needs a trackers array)");
+      }
+      const { loadPresetDefinition } = await import("../preset.js");
+      if (!loadPresetDefinition(def)) {
+        throw new Error("Preset load failed (no chat open?)");
+      }
+      refreshInjection();
+      emit("changed");
+      const { render } = await import("./panel.js");
+      render();
+    } catch (err) {
+      console.error("[Chronicle] paste load failed:", err);
+      alert(`Preset load failed: ${err.message}`);
+    }
   });
   wrap.querySelector("#chr-export-preset").addEventListener("click", () => {
     import("../preset.js").then(({ exportPreset }) => {
