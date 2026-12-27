@@ -13,6 +13,7 @@
  */
 
 import * as store from "./store.js";
+import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
 import { clampInt, rollDice, selectTable, eventFromTable, diceOutcome } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
@@ -190,15 +191,8 @@ export function applyToolCall(t, args = {}) {
   }
 }
 
-export async function registerTools() {
-  let ToolManager;
-  try {
-    ToolManager = (await import("../../../tool-calling.js")).ToolManager;
-    console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
-  } catch (err) {
-    console.error("[Chronicle] tool registration failed:", err);
-    return;
-  }
+export function registerTools() {
+  console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
     ToolManager.registerFunctionTool({
@@ -213,7 +207,6 @@ export async function registerTools() {
   console.log("[Chronicle] registered", store.trackers().filter((t) => t.aiCanUpdate).length, "tools");
 }
 
-export async function unregisterTools() {
-  const { ToolManager } = await import("../../../tool-calling.js");
+export function unregisterTools() {
   for (const t of store.trackers()) ToolManager.unregisterFunctionTool(toolName(t));
 }
