@@ -38,6 +38,7 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
 
   onEvent("APP_READY", () => { render(); refreshInjection(); registerTools(); });
   onEvent("CHAT_CHANGED", () => { render(); renderCodex(); refreshInjection(); registerTools(); });
+  registerTools(); // boot: tools for the current chat's trackers
   onEvent("GENERATION_STARTED", refreshInjection); // always fresh at send time
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
@@ -51,7 +52,7 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     const last = chat[chat.length - 1];
     if (!last || last.is_user || last.is_system) return;
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
-    if (!markSeen(last)) return;
+    if (!markSeen(last)) { resetToolsUsed(); return; }
     // Tools run during the main generation; if none were invoked,
     // fall back to the batch pass (scene re-read once).
     if (toolsUsedThisTurn()) { resetToolsUsed(); return; }

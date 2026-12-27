@@ -191,7 +191,14 @@ export function applyToolCall(t, args = {}) {
 }
 
 export async function registerTools() {
-  const { ToolManager } = await import("../../../tool-calling.js");
+  let ToolManager;
+  try {
+    ToolManager = (await import("../../../tool-calling.js")).ToolManager;
+    console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
+  } catch (err) {
+    console.error("[Chronicle] tool registration failed:", err);
+    return;
+  }
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
     ToolManager.registerFunctionTool({
@@ -199,10 +206,11 @@ export async function registerTools() {
       displayName: `Chronicle: ${t.name}`,
       description: `Update the "${t.name}" tracker. ${t.config?.genHint || ""} Call after writing prose; do not print this tracker in prose.`,
       parameters: buildParameters(t),
-      action: async (args) => { applyToolCall(t, args); return "ok"; },
+      action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); return "ok"; },
       stealth: true,
     });
   }
+  console.log("[Chronicle] registered", store.trackers().filter((t) => t.aiCanUpdate).length, "tools");
 }
 
 export async function unregisterTools() {
