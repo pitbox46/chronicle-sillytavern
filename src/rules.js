@@ -1,0 +1,132 @@
+/**
+ * CHRONICLE — src/rules.js
+ * -----------------------------------------------------------
+ * Generic, pure rule primitives for preset definitions.
+ * No SillyTavern APIs, no FF-specific names. A preset declares
+ * rules in tracker `config.rules`; this module interprets them.
+ * Anything a rule cannot express falls back to the LLM via the
+ * tracker `prompt` — the LLM proposes, code validates/clamps.
+ */
+
+export function clamp(value, min, max) {
+  const n = Number(value);
+  if (!Number.isFinite(n)) return min;
+  return Math.max(min, Math.min(max, n));
+}
+
+export function clampInt(value, min, max) {
+  return Math.round(clamp(value, min, max));
+}
+
+/** Roll a die. `rand` is injectable for tests. */
+export function rollDice(sides, rand = Math.random) {
+  return Math.floor(rand() * sides) + 1;
+}
+
+export function rollDiceMany(count, sides, rand = Math.random) {
+  return Array.from({ length: count }, () => rollDice(sides, rand));
+}
+
+/* ---------- Dice / DC ---------- */
+
+// Canonical bands (DnD module set). The BOLT CoT's overlapping
+// bands are not used.
+export const DC_BANDS = [
+  { label: "Easy", min: 1, max: 5 },
+  { label: "Mod", min: 6, max: 10 },
+  { label: "Hard", min: 11, max: 15 },
+  { label: "Impossible", min: 16, max: 20 },
+];
+
+export function dcBand(dc, bands = DC_BANDS) {
+  return bands.find((b) => dc >= b.min && dc <= b.max) ?? null;
+}
+
+/** Outcome from a roll against a locked DC. delta = roll + mods - DC. */
+export function diceOutcome(roll, dc, mods = 0, sides = 20) {
+  const delta = roll + mods - dc;
+  if (roll === sides || delta >= 8) return { tier: "Crit Success", delta };
+  if (delta >= 0) return { tier: "Success", delta };
+  if (delta >= -3) return { tier: "Near Miss", delta };
+  if (delta >= -7) return { tier: "Failure", delta };
+  return { tier: "Crit Failure", delta };
+}
+
+/** Modifier from a bounded score (e.g. Bond -> DC mod). */
+export function scoreModifier(value, tiers) {
+  for (const t of tiers) {
+    if (t.min !== undefined && value >= t.min) return t.mod;
+    if (t.max !== undefined && value <= t.max) return t.mod;
+  }
+  return 0;
+}
+
+/* ---------- Periodic checks ---------- */
+
+/**
+ * rule: { every, threshold, field, target, delta, reset, decay }
+ * On ct % every == 0: if field >= threshold, target += delta and
+ * field resets. Else if decay, field decays by 1 (caller decides
+ * whether decay applies, e.g. no positive interaction this cycle).
+ * `bounds` = { target: { min, max } } for clamping.
+ */
+export function applyPeriodic(row, rule, ct, bounds = {}) {
+  if (!rule || ct % rule.every !== 0) return row;
+  const fieldVal = Number(row[rule.field] ?? 0);
+  if (fieldVal >= rule.threshold) {
+    const target = rule.target ?? rule.field;
+    const b = bounds[target] ?? {};
+    return {
+      ...row,
+      [target]: clampInt((Number(row[target] ?? 0) + rule.delta), b.min ?? -Infinity, b.max ?? Infinity),
+      [rule.field]: rule.reset ?? 0,
+    };
+  }
+  if (rule.decay && fieldVal > 0) return { ...row, [rule.field]: fieldVal - 1 };
+  return row;
+}
+
+/* ---------- Conversion-only fields ---------- */
+
+/**
+ * Apply a delta to a field. If the field is conversion-only
+ * (`rules[field].onlyVia`) and the delta is positive but `via`
+ * is not the allowed source, the increase is blocked.
+ * `rules` = { field: { min, max, onlyVia } }.
+ */
+export function applyDelta(row, field, delta, via, rules = {}) {
+  const r = rules[field] ?? {};
+  if (delta > 0 && r.onlyVia && via !== r.onlyVia) return row;
+  return {
+    ...row,
+    [field]: clampInt((Number(row[field] ?? 0) + delta), r.min ?? -Infinity, r.max ?? Infinity),
+  };
+}
+
+/* ---------- Aging / caps (list bullets) ---------- */
+
+/** Age bullets by `by`; delete unlocked at age >= deleteAt. Locked stay frozen. */
+export function ageBullets(bullets, { by = 1, deleteAt = 10, lockedFrozen = true } = {}) {
+  return bullets
+    .map((b) => (b.locked && lockedFrozen ? b : { ...b, age: (Number(b.age) || 0) + by }))
+    .filter((b) => b.locked || (Number(b.age) || 0) < deleteAt);
+}
+
+/** Keep only the last `max` items (array order = oldest first). */
+export function capList(items, max) {
+  if (max <= 0) return items;
+  return items.slice(-max);
+}
+
+/* ---------- Table selection ---------- */
+
+/** Duo table when few named NPCs or no off-screen NPCs; else standard. */
+export function selectTable(namedCount, offScreenCount, tables) {
+  if (namedCount <= 2 || offScreenCount === 0) return tables.duo ?? tables.standard;
+  return tables.standard ?? tables.duo;
+}
+
+/** Look up an event for a roll in a [{min,max,event}] table. */
+export function eventFromTable(table, roll) {
+  return table.find((e) => roll >= e.min && roll <= e.max)?.event ?? "CALM";
+}
