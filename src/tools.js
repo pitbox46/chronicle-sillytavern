@@ -201,6 +201,8 @@ export function registerTools() {
       description: `Update the "${t.name}" tracker. ${t.config?.genHint || ""} Call after writing prose; do not print this tracker in prose.`,
       parameters: buildParameters(t),
       action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); return "ok"; },
+      // Stealth: no toast per invocation (19 toasts flooded the UI).
+      formatMessage: () => null,
       stealth: true,
     });
   }

@@ -57,13 +57,14 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     if (!last || last.is_user || last.is_system) return;
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) { resetToolsUsed(); return; }
-    // Tools run during the main generation; if none were invoked,
-    // fall back to the batch pass (scene re-read once).
-    console.log("[Chronicle] MESSAGE_RECEIVED: toolsUsedThisTurn =", toolsUsedThisTurn());
-    if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
-    // Small delay so ST finishes rendering the reply first.
-    setTimeout(() => emit("run-gen",
-      () => updateAll((label) => emit("gen-progress", label), true)), 400);
+    // MESSAGE_RECEIVED fires before runTools executes (finalizeIntermediaryMessage
+    // emits it first), so defer the flag check: tools invoke right after,
+    // then fall back to the batch only if none were invoked.
+    setTimeout(() => {
+      console.log("[Chronicle] MESSAGE_RECEIVED: toolsUsedThisTurn =", toolsUsedThisTurn());
+      if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
+      emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
+    }, 1500);
   });
 
   console.log("[Chronicle] ready.");
