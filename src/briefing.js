@@ -68,7 +68,7 @@ function line(t) {
         const fields = rowCols
           .map((c) => [c, r.fields?.[c.name]])
           .filter(([, v]) => !isEmpty(v))
-          .map(([c, v]) => `${c.name.toLowerCase()}: ${c.kind === "int" ? fmtInt(v) : v}`);
+          .map(([c, v]) => `${c.name.toLowerCase()}: ${c.kind === "int" ? fmtInt(v) : c.kind === "percent" ? `${Math.max(0, Math.min(100, Number(v) || 0))}%` : v}`);
         return fields.length ? `${r.name} (${fields.join("; ")})` : r.name;
       });
       return `${t.name}: ${parts.join(" | ")}`;

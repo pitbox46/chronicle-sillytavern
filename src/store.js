@@ -20,10 +20,44 @@ export function state() {
   const meta = chatMeta();
   if (!meta) return null; // no chat open
   if (!meta[KEY]) {
-    meta[KEY] = { version: 1, trackers: defaultTrackers() };
+    meta[KEY] = { version: 1, turn: 0, lastSeenFingerprint: null, updateOrder: [], trackers: defaultTrackers() };
     saveChatMeta();
   }
+  // Migration: older chats lack the turn/dedupe fields.
+  if (meta[KEY].turn == null) meta[KEY].turn = 0;
+  if (!("lastSeenFingerprint" in meta[KEY])) meta[KEY].lastSeenFingerprint = null;
+  if (!Array.isArray(meta[KEY].updateOrder)) meta[KEY].updateOrder = [];
   return meta[KEY];
+}
+
+/** Current turn counter (ct). 0 before the first AI reply. */
+export function getTurn() {
+  return state()?.turn ?? 0;
+}
+
+/** Stable fingerprint for a chat message (name + timestamp + content hash). */
+export function messageFingerprint(message) {
+  const text = String(message?.mes ?? "");
+  let hash = 0;
+  for (let i = 0; i < text.length; i++) hash = ((hash * 31) + text.charCodeAt(i)) >>> 0;
+  return `${message?.name ?? ""}|${message?.send_date ?? ""}|${text.length}|${hash}`;
+}
+
+/**
+ * Mark a message as seen. Returns true only the first time this exact
+ * message is seen — a swipe/regenerate replaces the last message and
+ * must not double-apply the turn. Increments `turn` (ct) once per new
+ * AI reply.
+ */
+export function markSeen(message) {
+  const s = state();
+  if (!s || !message?.mes) return false;
+  const fp = messageFingerprint(message);
+  if (s.lastSeenFingerprint === fp) return false;
+  s.lastSeenFingerprint = fp;
+  s.turn = (s.turn ?? 0) + 1;
+  persist();
+  return true;
 }
 
 export function trackers() {

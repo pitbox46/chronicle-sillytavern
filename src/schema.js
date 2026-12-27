@@ -22,7 +22,8 @@ export const TYPES = {
 
 /**
  * Table columns can be a plain string (text) or {name, kind}.
- * kind: "text" (default) or "int" (signed number, e.g. Relationship +15/-8).
+ * kind: "text" (default), "int" (signed number, e.g. Relationship +15/-8),
+ * or "percent" (0-100, rendered with %).
  */
 export function normCol(c) {
   return typeof c === "string" ? { name: c, kind: "text" } : { kind: "text", ...c };
@@ -33,7 +34,11 @@ export function newId() {
   return `tr_${Date.now().toString(36)}_${(counter++).toString(36)}`;
 }
 
-/** Create a tracker of a given type with sane config. */
+/**
+ * Create a tracker of a given type with sane config.
+ * Rule fields pass through untouched: min, subject, rules.
+ * `rules` is a declarative rule bag interpreted by rules.js.
+ */
 export function createTracker(name, type, config = {}) {
   const meta = TYPES[type];
   if (!meta) throw new Error(`Unknown tracker type: ${type}`);
@@ -47,9 +52,12 @@ export function createTracker(name, type, config = {}) {
     config: {
       unit: config.unit ?? "",
       genHint: config.genHint ?? "",
+      min: config.min ?? null,
       max: config.max ?? 100,
       keepLast: config.keepLast ?? 0,
       columns: config.columns ?? [],
+      subject: config.subject ?? "",
+      rules: config.rules ?? {},
     },
     value: meta.fresh(config),
   };

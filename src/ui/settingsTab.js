@@ -84,6 +84,8 @@ export function mountSettingsTab() {
           <small>Open the panel from the wand menu next to the message box, or with the button below.</small>
           <div class="menu_button" id="chr-open-panel" style="margin-top:6px;">Open Chronicle panel</div>
           <div class="menu_button" id="chr-open-codex" style="margin-top:6px;">Open Codex panel</div>
+          <div class="menu_button" id="chr-load-paste" style="margin-top:6px;">Load preset from pasted JSON…</div>
+          <div class="menu_button" id="chr-export-preset" style="margin-top:6px;">Export current preset as JSON</div>
         </div>
       </div>
     </div>`;
@@ -144,4 +146,20 @@ export function mountSettingsTab() {
 
   wrap.querySelector("#chr-open-panel").addEventListener("click", () => emit("open-panel"));
   wrap.querySelector("#chr-open-codex").addEventListener("click", () => emit("open-codex"));
+  wrap.querySelector("#chr-load-paste").addEventListener("click", () => {
+    const raw = prompt("Paste a Chronicle preset JSON definition:");
+    if (!raw) return;
+    try {
+      import("../preset.js").then(({ loadPresetDefinition }) => {
+        if (loadPresetDefinition(JSON.parse(raw))) { refreshInjection(); emit("changed"); }
+      });
+    } catch { /* invalid JSON */ }
+  });
+  wrap.querySelector("#chr-export-preset").addEventListener("click", () => {
+    import("../preset.js").then(({ exportPreset }) => {
+      const json = exportPreset();
+      if (navigator.clipboard?.writeText) navigator.clipboard.writeText(json).catch(() => {});
+      console.log("[Chronicle] exported preset:\n" + json);
+    });
+  });
 }
