@@ -84,7 +84,8 @@ export function mountSettingsTab() {
           <small>Open the panel from the wand menu next to the message box, or with the button below.</small>
           <div class="menu_button" id="chr-open-panel" style="margin-top:6px;">Open Chronicle panel</div>
           <div class="menu_button" id="chr-open-codex" style="margin-top:6px;">Open Codex panel</div>
-          <div class="menu_button" id="chr-load-paste" style="margin-top:6px;">Load preset from pasted JSON…</div>
+          <div class="menu_button" id="chr-load-file" style="margin-top:6px;">Load preset from file…</div>
+          <input type="file" id="chr-preset-file" accept=".json" hidden>
           <div class="menu_button" id="chr-export-preset" style="margin-top:6px;">Export current preset as JSON</div>
         </div>
       </div>
@@ -146,11 +147,18 @@ export function mountSettingsTab() {
 
   wrap.querySelector("#chr-open-panel").addEventListener("click", () => emit("open-panel"));
   wrap.querySelector("#chr-open-codex").addEventListener("click", () => emit("open-codex"));
-  wrap.querySelector("#chr-load-paste").addEventListener("click", async () => {
-    const raw = prompt("Paste a Chronicle preset JSON definition:");
-    if (!raw) return;
+  // File import, like SillyTavern's own preset import: the button
+  // triggers the hidden file input, then the file is parsed as JSON.
+  wrap.querySelector("#chr-load-file").addEventListener("click", () => {
+    wrap.querySelector("#chr-preset-file").click();
+  });
+  wrap.querySelector("#chr-preset-file").addEventListener("change", async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = null;
+    if (!file) return;
     try {
-      const def = JSON.parse(raw);
+      const text = await file.text();
+      const def = JSON.parse(text);
       if (!Array.isArray(def?.trackers)) {
         throw new Error("Not a Chronicle preset definition (needs a trackers array)");
       }
@@ -163,8 +171,8 @@ export function mountSettingsTab() {
       const { render } = await import("./panel.js");
       render();
     } catch (err) {
-      console.error("[Chronicle] paste load failed:", err);
-      alert(`Preset load failed: ${err.message}`);
+      console.error("[Chronicle] file import failed:", err);
+      alert(`Preset import failed: ${err.message}`);
     }
   });
   wrap.querySelector("#chr-export-preset").addEventListener("click", () => {
