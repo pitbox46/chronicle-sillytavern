@@ -54,7 +54,7 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     justGenerated = false;
     const chat = ctx().chat ?? [];
     const last = chat[chat.length - 1];
-    if (!last || last.is_user || last.is_system) return;
+    if (!last || last.is_user || last.is_system || chat.length <= 1) return; // opening greeting only
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) return;
     // MESSAGE_RECEIVED fires before runTools executes (finalizeIntermediaryMessage
