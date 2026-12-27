@@ -18,6 +18,8 @@ export function genSettings() {
   root.gen ??= {};
   root.gen.contextMessages ??= 6;
   root.gen.autoUpdate ??= false;
+  root.gen.thinkingBudget ??= 0;        // 0 = unset (llama.cpp thinking_budget_tokens)
+  root.gen.reasoningEffort ??= "auto"; // auto | low | high | max | none
   root.uiScale ??= 13;
   root.accentColor ??= "";   // "" = follow the SillyTavern theme
   return root;
@@ -81,6 +83,20 @@ export function mountSettingsTab() {
             <input type="checkbox" id="chr-use-instruct">
             <span>Wrap tracker calls in the active Instruct template <small>(try if a model answers poorly in plain mode)</small></span>
           </label>
+          <label class="chr-settings-row">
+            <span>Reasoning effort for tracker calls <small>(applies to Chronicle calls only)</small></span>
+            <select id="chr-reasoning-effort" class="text_pole">
+              <option value="auto" ${cfg.gen.reasoningEffort === "auto" ? "selected" : ""}>Auto</option>
+              <option value="low" ${cfg.gen.reasoningEffort === "low" ? "selected" : ""}>Low</option>
+              <option value="high" ${cfg.gen.reasoningEffort === "high" ? "selected" : ""}>High</option>
+              <option value="max" ${cfg.gen.reasoningEffort === "max" ? "selected" : ""}>Max</option>
+              <option value="none" ${cfg.gen.reasoningEffort === "none" ? "selected" : ""}>Off</option>
+            </select>
+          </label>
+          <label class="chr-settings-row">
+            <span>Thinking budget tokens <small>(llama.cpp thinking_budget_tokens; 0 = unset)</small></span>
+            <input type="number" id="chr-thinking-budget" class="text_pole" min="0" step="16" value="${cfg.gen.thinkingBudget ?? 0}">
+          </label>
           <small>Open the panel from the wand menu next to the message box, or with the button below.</small>
           <div class="menu_button" id="chr-open-panel" style="margin-top:6px;">Open Chronicle panel</div>
           <div class="menu_button" id="chr-open-codex" style="margin-top:6px;">Open Codex panel</div>
@@ -125,6 +141,14 @@ export function mountSettingsTab() {
 
   wrap.querySelector("#chr-auto-update").addEventListener("change", (e) => {
     genSettings().gen.autoUpdate = e.target.checked;
+    saveSettings();
+  });
+  wrap.querySelector("#chr-reasoning-effort").addEventListener("change", (e) => {
+    genSettings().gen.reasoningEffort = e.target.value;
+    saveSettings();
+  });
+  wrap.querySelector("#chr-thinking-budget").addEventListener("change", (e) => {
+    genSettings().gen.thinkingBudget = Math.max(0, parseInt(e.target.value, 10) || 0);
     saveSettings();
   });
   wrap.querySelector("#chr-scale").addEventListener("change", (e) => {

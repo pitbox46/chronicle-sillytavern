@@ -7,7 +7,7 @@
  * nothing to repair, nothing to break.
  */
 
-import { ctx, settingsRoot } from "./ctx.js";
+import { ctx, settingsRoot, withGenerationParams } from "./ctx.js";
 import { normCol } from "./schema.js";
 import * as cx from "./codex.js";
 import {
@@ -48,6 +48,8 @@ function genConfig() {
   return {
     systemPrompt: root.gen.systemPrompt || DEFAULT_GEN_PROMPT,
     useInstruct: root.gen.useInstruct ?? false,
+    thinkingBudget: root.gen.thinkingBudget ?? 0,   // 0 = unset
+    reasoningEffort: root.gen.reasoningEffort || "auto",
   };
 }
 
@@ -75,7 +77,7 @@ function castLine() {
  * of answering. Plain "Question/Answer:" completion works with
  * every instruct-tuned model and never triggers the character.
  */
-export async function askValue(question, hint, maxLen = 60) {
+export async function askValue(question, hint) {
   const scene = recentSceneText();
 
   const cfg = genConfig();
@@ -89,23 +91,22 @@ export async function askValue(question, hint, maxLen = 60) {
     const prompt = cfg.useInstruct ? body : `${cfg.systemPrompt}\n\n${body}`;
     const c = ctx();
     console.debug("[Chronicle] ask:\n" + prompt.slice(-600));
-    // Reasoning models spend most of the cap thinking before answering —
-    // a small cap returns empty content and generateRaw throws. The cap is
-    // a ceiling, not a target: the model stops after the short answer.
-    const cap = Math.max(maxLen, 512);
     let raw;
     try {
-      raw = await c.generateRaw({
+      // No responseLength: the model decides how long to think/answer.
+      // Chronicle's reasoning budget/effort settings (ctx.withGenerationParams)
+      // control that instead.
+      raw = await withGenerationParams(() => c.generateRaw({
         prompt,
         systemPrompt: cfg.useInstruct ? cfg.systemPrompt : "",
         instructOverride: !cfg.useInstruct,
         quietToLoud: false,
-        responseLength: cap,
-      });
+        responseLength: null,
+      }));
     } catch (err) {
       // Older positional signature: (prompt, api, instructOverride, quietToLoud, systemPrompt, responseLength)
-      raw = await c.generateRaw(prompt, null, !cfg.useInstruct, false,
-        cfg.useInstruct ? cfg.systemPrompt : "", cap);
+      raw = await withGenerationParams(() => c.generateRaw(prompt, null, !cfg.useInstruct, false,
+        cfg.useInstruct ? cfg.systemPrompt : "", null));
     }
     const cleaned = clean(String(raw ?? ""));
     console.debug(`[Chronicle] raw: ${JSON.stringify(String(raw ?? "").slice(0, 200))} -> cleaned: ${JSON.stringify(cleaned)}`);
@@ -289,7 +290,10 @@ function sceneCounts() {
  */
 export async function updateTracker(t, onProgress = () => {}, autoOnly = false) {
   const name = subjectLabel(t);
-  const H = (base) => t.config?.genHint ? `${base} ${t.config.genHint}` : base;
+  // Tracker rule prose (e.g. Bonds: "NEVER raise BOND directly…",
+  // Sparks/Grudge caps) must reach the model — it was previously
+  // never injected, so only the generic hint applied.
+  const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
 
   switch (t.type) {
     case "text": {
@@ -315,7 +319,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       onProgress(name);
       const v = await askValue(
         currentLine(name, t.value),
-        H("Reply with 1-3 short sentences only."), 160);
+        H("Reply with 1-3 short sentences only."));
       if (v) store.setValue(t.id, v);
       return !!v;
     }
@@ -332,7 +336,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       if (t.config?.rules?.locked && t.value != null && t.value !== "") return false;
       const v = await askValue(
         `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
-        H("Reply with a single number only."), 16);
+        H("Reply with a single number only."));
       const min = t.config.min ?? -Infinity;
       const max = t.config.max ?? Infinity;
       store.setValue(t.id, clampInt(firstNumber(v, t.value), min, max));
@@ -342,7 +346,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       onProgress(name);
       const v = await askValue(
         `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
-        H("Reply with a single number between 0 and 100 only."), 16);
+        H("Reply with a single number between 0 and 100 only."));
       store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
@@ -351,7 +355,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const cur = t.value ?? { current: 0, max: 100 };
       const v = await askValue(
         `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
-        H("Reply with a single number only."), 16);
+        H("Reply with a single number only."));
       store.setValue(t.id, { ...cur, current: clampInt(firstNumber(v, cur.current), 0, cur.max || 100) });
       return true;
     }
@@ -364,7 +368,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         store.setValue(t.id, aged);
         const v = await askValue(
           `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          H("Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."), 60);
+          H("Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."));
         if (v && !/^none$/i.test(v.trim())) {
           const updated = [...aged, firstLine(v).trim()];
           store.setValue(t.id, ageAndCapBullets(t, updated));
@@ -374,7 +378,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const items = (t.value ?? []).join(", ") || "(empty)";
       const v = await askValue(
         `Current "${name}": ${items}\nWhat is the updated "${name}" after the recent scene?`,
-        H("Reply with a comma-separated list only. Keep unchanged items, remove lost ones, add new ones."), 100);
+        H("Reply with a comma-separated list only. Keep unchanged items, remove lost ones, add new ones."));
       if (v) {
         let updated = firstLine(v).split(",").map((s) => s.trim()).filter(Boolean);
         const nb = t.config?.rules?.notebook;
@@ -390,7 +394,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         const label = s.max !== undefined && s.max !== "" ? `${s.value}/${s.max}` : s.value;
         const v = await askValue(
           `Current "${s.name}" (${name}): ${label}\nWhat is "${s.name}" now?`,
-          H("Reply with a single number only."), 16);
+          H("Reply with a single number only."));
         s.value = firstNumber(v, s.value);
       }
       store.setValue(t.id, stats);
@@ -405,7 +409,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const known = value.rows.map((r) => r.name).join(", ") || "(none yet)";
       const namesRaw = await askValue(
         `Known characters so far: ${known}\nWhich characters are physically present in the current scene? Do not include ${playerName()}.`,
-        H("Reply with comma-separated character names only."), 60);
+        H("Reply with comma-separated character names only."));
       const names = firstLine(namesRaw).split(",")
         .map((n) => n.trim().replace(/^(and|&)\s+/i, ""))
         .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase());
@@ -456,6 +460,10 @@ async function fillRowFields(t, row, columns, onProgress, H) {
   const allCols = [...columns, ...((row.extraCols ?? []).map(normCol))];
   for (const col of allCols) {
     if (row.fields?.[col.name] === null) continue; // switched off for this character
+    // onlyVia columns (e.g. Bond) never change directly — code converts
+    // the via field (Sparks/Grudge) via periodic rules. Asking the LLM
+    // for them contradicts the rule prose.
+    if (col.onlyVia) continue;
     onProgress(`${row.name} \u00b7 ${col.name}`);
     if (col.kind === "int" || col.kind === "percent") {
       const cur = Number(row.fields?.[col.name]) || 0;
@@ -463,8 +471,8 @@ async function fillRowFields(t, row, columns, onProgress, H) {
       const v = await askValue(
         `Character: ${row.name}\nCurrent "${row.name}'s ${col.name}": ${shown}\nWhat is it now?`,
         H("Reply with a single signed integer only (e.g. +15, -8, 0). " +
-        "Change it by -10 to +10 only if a meaningful interaction happened in the recent scene; " +
-        "otherwise repeat the current value exactly."), 12);
+        "Change it only if a meaningful interaction happened in the recent scene; " +
+        "otherwise repeat the current value exactly."));
       const m2 = String(v).match(/[+-]?\d+/);
       if (m2) {
         row.fields ??= {};
@@ -475,8 +483,7 @@ async function fillRowFields(t, row, columns, onProgress, H) {
         `Character: ${row.name}\n` + currentLine(`${row.name}'s ${col.name}`, row.fields?.[col.name]),
         col.name.toLowerCase() === "thoughts"
           ? H(`Reply with ONE short sentence (max 15 words) of ${row.name}'s current internal thought. Nothing longer.`)
-          : H("Reply with a few words only."),
-        col.name.toLowerCase() === "thoughts" ? 48 : 40);
+          : H("Reply with a few words only."));
       if (v) { row.fields ??= {}; row.fields[col.name] = firstLine(v); }
     }
   }
@@ -484,7 +491,10 @@ async function fillRowFields(t, row, columns, onProgress, H) {
 
 /** Update ONE character row of a table tracker (the per-row \u21bb). */
 export async function updateTableRow(t, rowName, onProgress = () => {}) {
-  const H = (base) => t.config?.genHint ? `${base} ${t.config.genHint}` : base;
+  // Tracker rule prose (e.g. Bonds: "NEVER raise BOND directly…",
+  // Sparks/Grudge caps) must reach the model — it was previously
+  // never injected, so only the generic hint applied.
+  const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
   const value = structuredClone(t.value ?? { rows: [] });
   const columns = (t.config.columns ?? []).map(normCol);
   const row = value.rows.find((r) => r.name === rowName);
@@ -514,7 +524,7 @@ export async function discoverLocations(onProgress = () => {}) {
   const known = cx.locations().map((l) => l.name).join(", ") || "(none yet)";
   const raw = await askValue(
     `Known places so far: ${known}\nWhich specific places are mentioned or visible in the recent scene that are NOT in that list? Named places or clear landmarks only (a village, a log house, a road\u2026).`,
-    "Reply with a short comma-separated list of place names only, or the word none.", 60);
+    "Reply with a short comma-separated list of place names only, or the word none.");
   let added = 0;
   for (const n of nameList(raw, false)) {
     if (n.toLowerCase() === "none") continue;
@@ -529,7 +539,7 @@ export async function discoverPeople(onProgress = () => {}) {
   const known = cx.people().map((p) => p.name).join(", ") || "(none yet)";
   const raw = await askValue(
     `Known people so far: ${known}\nWhich characters are mentioned or appear in the recent scene that are NOT in that list? Do not include ${playerName()}.`,
-    "Reply with a short comma-separated list of character names only, or the word none.", 60);
+    "Reply with a short comma-separated list of character names only, or the word none.");
   let added = 0;
   for (const n of nameList(raw)) {
     if (n.toLowerCase() === "none") continue;
@@ -543,7 +553,7 @@ export async function updateLocationDesc(loc, onProgress = () => {}) {
   onProgress(`${loc.name} \u00b7 description`);
   const v = await askValue(
     `Place: ${cx.locationPath(loc.id)}\nCurrent description: ${loc.desc || "(none)"}\nDescribe this place based on everything the scene shows.`,
-    "Reply with 1-2 short sentences only.", 90);
+    "Reply with 1-2 short sentences only.");
   if (v) cx.updateLocation(loc.id, { desc: v });
   return !!v;
 }
@@ -553,7 +563,7 @@ export async function updatePersonDesc(p, onProgress = () => {}) {
   onProgress(`${p.name} \u00b7 description`);
   const v = await askValue(
     `Character: ${p.name}\nCurrent description: ${p.desc || "(none)"}\nDescribe them (appearance, role, manner) based on the scene.`,
-    "Reply with 1-2 short sentences only.", 90);
+    "Reply with 1-2 short sentences only.");
   if (v) cx.updatePerson(p.id, { desc: v });
   return !!v;
 }
@@ -563,7 +573,7 @@ export async function updateEntryDesc(entry, onProgress = () => {}) {
   onProgress(`${entry.name} \u00b7 update`);
   const v = await askValue(
     `Item: ${cx.entryPath(entry.id)}\nCurrent note: ${entry.desc || "(none)"}\nWrite the updated note for it based on the recent scene.`,
-    "Reply with 1-2 short sentences only.", 90);
+    "Reply with 1-2 short sentences only.");
   if (v) cx.updateEntry(entry.id, { desc: v });
   return !!v;
 }

@@ -13,6 +13,56 @@ export function ctx() {
   return SillyTavern.getContext();
 }
 
+/**
+ * Run fn() with Chronicle's generation params temporarily applied to
+ * the chat-completion settings (exposed via getContext as
+ * chatCompletionSettings), then restore. Only the Chronicle calls
+ * see them — the user's main generation settings are untouched.
+ * - reasoning_effort: ST's global field, read at request time.
+ * - thinking_budget_tokens (llama.cpp): injected as an include_body
+ *   YAML line for the current source (custom_include_body for the
+ *   Custom source, additional_parameters[source] otherwise).
+ */
+export async function withGenerationParams(fn) {
+  const c = ctx();
+  const s = c.chatCompletionSettings ?? null;
+  if (!s) return fn();
+  const gen = settingsRoot().gen ?? {};
+  const budget = Number(gen.thinkingBudget) || 0;
+  const effort = gen.reasoningEffort || "auto";
+  const source = s.chat_completion_source;
+  const prevEffort = s.reasoning_effort;
+  let prevCustom, prevAdditional, prevSourceEntry;
+  if (budget > 0) {
+    if (source === "custom") {
+      prevCustom = s.custom_include_body;
+      const line = `thinking_budget_tokens: ${budget}`;
+      if (!String(prevCustom ?? "").includes("thinking_budget_tokens")) {
+        s.custom_include_body = prevCustom ? `${prevCustom}\n${line}` : line;
+      }
+    } else if (source) {
+      prevAdditional = s.additional_parameters;
+      prevSourceEntry = prevAdditional?.[source];
+      const entry = { ...(prevSourceEntry ?? {}) };
+      const line = `thinking_budget_tokens: ${budget}`;
+      if (!String(entry.include_body ?? "").includes("thinking_budget_tokens")) {
+        entry.include_body = entry.include_body ? `${entry.include_body}\n${line}` : line;
+      }
+      s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
+    }
+  }
+  s.reasoning_effort = effort;
+  try {
+    return await fn();
+  } finally {
+    s.reasoning_effort = prevEffort;
+    if (budget > 0) {
+      if (source === "custom") s.custom_include_body = prevCustom;
+      else if (source) s.additional_parameters = prevAdditional;
+    }
+  }
+}
+
 /** Chat metadata object — where per-chat Chronicle state lives. */
 export function chatMeta() {
   const c = ctx();
