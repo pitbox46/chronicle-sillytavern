@@ -59,11 +59,12 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     if (!markSeen(last)) return;
     // MESSAGE_RECEIVED fires before runTools executes (finalizeIntermediaryMessage
     // emits it first), so poll: tools invoke right after; run the batch only
-    // if no tool was invoked within the poll window.
+    // if no tool was invoked within the poll window (9s — generous for many
+    // sequential invocations).
     let polls = 0;
     const poll = () => {
       if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
-      if (++polls < 12) { setTimeout(poll, 300); return; }
+      if (++polls < 30) { setTimeout(poll, 300); return; }
       console.log("[Chronicle] no tools invoked — running batch fallback");
       emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
     };
