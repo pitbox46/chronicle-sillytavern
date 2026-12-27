@@ -235,8 +235,8 @@ function buildRequests(t) {
       break;
     case "table": {
       const known = (t.value?.rows ?? []).map((r) => r.name).join(", ") || "(none yet)";
-      reqs.push({ id: `${t.id}:presence`, question: `Known characters so far: ${known}\nWhich characters are physically present in the current scene — on-screen and visible in the recent scene, not off-screen or merely mentioned? Do not include ${playerName()}.`,
-        hint: "Reply with comma-separated character names only, or the word none." });
+      reqs.push({ id: `${t.id}:presence`, question: `Known characters so far: ${known}\nList every character physically present in the current scene — on-screen and visible in the recent scene, not off-screen or merely mentioned. Include new characters not yet known. Do not include ${playerName()}.`,
+        hint: "Reply with comma-separated character names only, or the word none if no one is present." });
       const columns = (t.config.columns ?? []).map(normCol);
       for (const row of t.value?.rows ?? []) {
         if (row.present === false) continue;
@@ -263,9 +263,28 @@ function buildRequests(t) {
   return reqs;
 }
 
+/** Deterministic post-rules for a table value (tick + periodic). */
+function applyTablePostRules(t, value, columns) {
+  for (const row of value.rows) {
+    const ticked = tickRow(t, row);
+    if (ticked !== row) {
+      row.fields ??= {};
+      if (ticked.step !== undefined) row.fields.Step = ticked.step;
+    }
+    if (t.config?.rules?.periodic?.length) {
+      const fields = row.fields ?? {};
+      const periodicRow = applyPeriodicRules(t, { ...fields }, columns);
+      if (periodicRow !== fields) row.fields = periodicRow;
+    }
+  }
+  return value;
+}
+
 /**
- * Apply one tracker from batch answers. Returns the number of answers
- * actually applied (0 -> caller falls back to per-field updateTracker).
+ * Apply one tracker from batch answers. Returns {applied, newRequests}:
+ * applied = number of answers applied (0 -> per-field fallback);
+ * newRequests = field requests for newly discovered rows, for a
+ * second batch pass instead of per-field fills.
  */
 async function applyBatch(t, answers, onProgress) {
   const name = subjectLabel(t);
@@ -306,7 +325,7 @@ async function applyBatch(t, answers, onProgress) {
           store.setValue(t.id, ageAndCapBullets(t, [...aged, firstLine(v).trim()]));
           applied++;
         }
-        return applied;
+        return { applied, newRequests: [] };
       }
       const v = answers.get(t.id);
       if (v) {
@@ -331,6 +350,7 @@ async function applyBatch(t, answers, onProgress) {
       const value = structuredClone(t.value ?? { rows: [] });
       const columns = (t.config.columns ?? []).map(normCol);
       const raw = answers.get(`${t.id}:presence`) ?? "";
+      if (raw) applied++;
       const names = firstLine(raw).split(",")
         .map((n) => n.trim().replace(/^(and|&)\s+/i, ""))
         .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase() && !/^none$/i.test(n));
@@ -357,25 +377,34 @@ async function applyBatch(t, answers, onProgress) {
           }
         }
       }
-      // New rows have no batch answers — fill them per-field.
+      // New rows have no batch answers yet — queue their field
+      // requests for a second batch pass (not per-field calls).
+      const newRequests = [];
+      const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
       for (const n of newRows) {
-        const row = value.rows.find((r) => r.name === n);
-        if (row) await fillRowFields(t, row, columns, onProgress, (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" "));
-      }
-      // Deterministic post-rules.
-      for (const row of value.rows) {
-        const ticked = tickRow(t, row);
-        if (ticked !== row) { row.fields ??= {}; if (ticked.step !== undefined) row.fields.Step = ticked.step; }
-        if (t.config?.rules?.periodic?.length) {
-          const periodicRow = applyPeriodicRules(t, { ...row.fields ?? {} }, columns);
-          if (periodicRow !== (row.fields ?? {})) row.fields = periodicRow;
+        for (const col of columns) {
+          if (col.onlyVia) continue;
+          const numeric = col.kind === "int" || col.kind === "percent";
+          const bounds = col.min != null && col.max != null ? ` Value is between ${col.min} and ${col.max}.` : "";
+          newRequests.push({
+            id: `${t.id}:${n}:${col.name}`,
+            question: numeric
+              ? `Character: ${n}\nCurrent "${n}'s ${col.name}": 0\nWhat is it now?`
+              : `Character: ${n}\n` + currentLine(`${n}'s ${col.name}`, ""),
+            hint: numeric
+              ? H(`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
+              : (col.name.toLowerCase() === "thoughts"
+                  ? `Reply with ONE short sentence (max 15 words) of ${n}'s current internal thought. Nothing longer.`
+                  : `Reply with a few words only — just the current value of "${col.name}", no explanation.`),
+          });
         }
       }
+      applyTablePostRules(t, value, columns);
       store.setValue(t.id, value);
-      break;
+      return { applied, newRequests };
     }
   }
-  return applied;
+  return { applied, newRequests: [] };
 }
 
 /**
@@ -669,11 +698,11 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       // Presence discovery is generic — it must not carry the tracker's
       // rule prose (e.g. Lust tiers) or column hints.
       const namesRaw = await askValue(
-        `Known characters so far: ${known}\nWhich characters are physically present in the current scene — on-screen and visible in the recent scene, not off-screen or merely mentioned? Do not include ${playerName()}.`,
-        "Reply with comma-separated character names only, or the word none.");
+        `Known characters so far: ${known}\nList every character physically present in the current scene — on-screen and visible in the recent scene, not off-screen or merely mentioned. Include new characters not yet known. Do not include ${playerName()}.`,
+        "Reply with comma-separated character names only, or the word none if no one is present.");
       const names = firstLine(namesRaw).split(",")
         .map((n) => n.trim().replace(/^(and|&)\s+/i, ""))
-        .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase());
+        .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase() && !/^none$/i.test(n));
 
       if (names.length) {
         // Merge: never delete a row — mark missing ones absent, add new ones.
@@ -695,18 +724,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         await fillRowFields(t, row, columns, onProgress, H);
       }
       // Deterministic rules: periodic checks (ct-based) and off-screen ticks.
-      for (const row of value.rows) {
-        const ticked = tickRow(t, row);
-        if (ticked !== row) {
-          row.fields ??= {};
-          if (ticked.step !== undefined) row.fields.Step = ticked.step;
-        }
-        if (t.config?.rules?.periodic?.length) {
-          const fields = row.fields ?? {};
-          const periodicRow = applyPeriodicRules(t, { ...fields }, columns);
-          if (periodicRow !== fields) row.fields = periodicRow;
-        }
-      }
+      applyTablePostRules(t, value, columns);
       store.setValue(t.id, value);
       return true;
     }
@@ -898,11 +916,36 @@ export async function updateAll(onProgress = () => {}, autoOnly = false) {
   }
   if (requests.length) {
     const answers = await askBatch(requests, onProgress);
+    const newRequests = [];
     for (const t of ordered) {
       if (!t.aiCanUpdate || isCodeOnly(t)) continue;
       if (autoOnly && t.autoUpdate === false) continue;
-      const applied = await applyBatch(t, answers, onProgress);
+      const { applied, newRequests: nr } = await applyBatch(t, answers, onProgress);
       if (applied === 0) await updateTracker(t, onProgress, autoOnly); // per-field fallback
+      else newRequests.push(...nr);
+    }
+    // Second batch: fields for newly discovered rows (still one call).
+    if (newRequests.length) {
+      const answers2 = await askBatch(newRequests, onProgress);
+      for (const t of ordered) {
+        if (t.type !== "table") continue;
+        const columns = (t.config.columns ?? []).map(normCol);
+        const value = structuredClone(t.value ?? { rows: [] });
+        for (const row of value.rows) {
+          for (const col of columns) {
+            if (col.onlyVia) continue;
+            const v = answers2.get(`${t.id}:${row.name}:${col.name}`);
+            if (!v) continue;
+            if (col.kind === "int" || col.kind === "percent") {
+              const m2 = String(v).match(/[+-]?\d+/);
+              if (m2) { row.fields ??= {}; row.fields[col.name] = clampColumn(col, parseInt(m2[0], 10), Number(row.fields?.[col.name]) || 0); }
+            } else {
+              row.fields ??= {}; row.fields[col.name] = firstLine(v);
+            }
+          }
+        }
+        store.setValue(t.id, value);
+      }
     }
   }
   // Codex joins the auto pass only through its own opt-in flags.
