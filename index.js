@@ -21,6 +21,7 @@ import { mountCodexStrip, render as renderCodex } from "./src/ui/codexPanel.js";
 import { on, emit } from "./src/bus.js";
 import { updateAll } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
+import { markSeen } from "./src/store.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
@@ -48,6 +49,8 @@ import { settingsRoot, ctx } from "./src/ctx.js";
     const chat = ctx().chat ?? [];
     const last = chat[chat.length - 1];
     if (!last || last.is_user || last.is_system) return;
+    // Dedupe: only a brand-new AI reply increments ct and runs updates.
+    if (!markSeen(last)) return;
     // Small delay so ST finishes rendering the reply first.
     setTimeout(() => emit("run-gen",
       () => updateAll((label) => emit("gen-progress", label), true)), 400);

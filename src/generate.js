@@ -10,6 +10,10 @@
 import { ctx, settingsRoot } from "./ctx.js";
 import { normCol } from "./schema.js";
 import * as cx from "./codex.js";
+import {
+  clampInt, rollDice, applyPeriodic, ageBullets, capList,
+  selectTable, eventFromTable,
+} from "./rules.js";
 
 /** The player's name (persona), so presence discovery can exclude them. */
 function playerName() {
@@ -174,6 +178,104 @@ const firstNumber = (v, fallback) => {
 };
 const firstLine = (v) => v.split("\n")[0].trim();
 
+/* ---------- generic rule helpers ---------- */
+
+/** Bounds for a column: column min/max, falling back to rules.fields. */
+function colBounds(t, col) {
+  const r = t.config?.rules?.fields?.[col.name] ?? {};
+  return {
+    min: col.min ?? r.min ?? (col.kind === "percent" ? 0 : -Infinity),
+    max: col.max ?? r.max ?? (col.kind === "percent" ? 100 : Infinity),
+  };
+}
+
+/** Clamp a numeric answer to a column's bounds. */
+function clampColumn(col, value, fallback) {
+  const b = colBoundsFromCol(col);
+  return clampInt(value, b.min, b.max);
+}
+function colBoundsFromCol(col) {
+  return {
+    min: col.min ?? (col.kind === "percent" ? 0 : -Infinity),
+    max: col.max ?? (col.kind === "percent" ? 100 : Infinity),
+  };
+}
+
+/** Bounds map for periodic rules, from rules.fields + column definitions. */
+function fieldBoundsMap(t, columns) {
+  const map = {};
+  for (const c of columns) {
+    const r = t.config?.rules?.fields?.[c.name] ?? {};
+    map[c.name] = { min: c.min ?? r.min ?? -Infinity, max: c.max ?? r.max ?? Infinity };
+  }
+  return map;
+}
+
+/** Apply all declared periodic rules to a table row for the current turn. */
+function applyPeriodicRules(t, row, columns) {
+  const ct = store.getTurn();
+  let r = row;
+  for (const rule of t.config?.rules?.periodic ?? []) {
+    r = applyPeriodic(r, rule, ct, fieldBoundsMap(t, columns));
+  }
+  return r;
+}
+
+/** Tick a table row's Step when the tracker declares a tick rule. */
+function tickRow(t, row) {
+  const tick = t.config?.rules?.tick;
+  if (!tick) return row;
+  if (tick.offScreenOnly && row.present !== false) return row;
+  return { ...row, step: (Number(row.fields?.Step) || 0) + (tick.by ?? 1) };
+}
+
+/** Parse a bullet string "[desc] (w1-3, a0/10) ..." into {text, weight, age, locked}. */
+function parseBullet(s) {
+  const m = String(s).match(/^\s*(.+?)\s*\(w(\d)\s*,\s*a(\d+)\/?\d*\)/);
+  if (!m) return { text: String(s).trim(), weight: 1, age: 0, locked: /locked/i.test(s) };
+  return { text: m[1].trim(), weight: Number(m[2]) || 1, age: Number(m[3]) || 0, locked: /locked/i.test(s) };
+}
+
+function serializeBullet(b) {
+  const suffix = b.locked ? " [LOCKED]" : "";
+  return `${b.text} (w${b.weight}, a${b.age}/10)${suffix}`;
+}
+
+/** Age + cap a bullet list (active/locked split by rules.cap). */
+function ageAndCapBullets(t, items) {
+  const rules = t.config?.rules ?? {};
+  const bullets = items.map(parseBullet);
+  const aged = ageBullets(bullets, rules.aging ?? { by: 1, deleteAt: 10, lockedFrozen: true });
+  const cap = rules.cap;
+  if (!cap) return aged.map(serializeBullet);
+  const active = aged.filter((b) => !b.locked);
+  const locked = aged.filter((b) => b.locked);
+  return [...capList(active, cap.maxActive ?? 6).map(serializeBullet),
+          ...capList(locked, cap.maxLocked ?? 4).map(serializeBullet)];
+}
+
+/** Prune a list to max entries, preserving items with the given prefix. */
+function prunePreserving(items, max, prefix) {
+  if (items.length <= max) return items;
+  const kept = items.filter((i) => String(i).startsWith(prefix));
+  const rest = items.filter((i) => !String(i).startsWith(prefix));
+  const overflow = items.length - max;
+  return [...kept, ...rest.slice(overflow)];
+}
+
+/** Count present/off-screen rows across table trackers (for tableSelect). */
+function sceneCounts() {
+  let named = 0, offScreen = 0;
+  for (const t of store.trackers()) {
+    if (t.type !== "table") continue;
+    for (const r of t.value?.rows ?? []) {
+      if (r.name) named++;
+      if (r.present === false) offScreen++;
+    }
+  }
+  return { named, offScreen };
+}
+
 /* ---------- per-type update logic ---------- */
 
 /**
@@ -187,6 +289,17 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
 
   switch (t.type) {
     case "text": {
+      // tableSelect: code picks the event from the roll + off-screen count.
+      if (t.config?.rules?.tableSelect) {
+        onProgress(name);
+        const rollTracker = store.trackers().find((x) => x.name === t.config.rules.tableSelect.rollFrom);
+        const roll = Number(rollTracker?.value) || 0;
+        const { named, offScreen } = sceneCounts();
+        const table = selectTable(named, offScreen, t.config.rules.tableSelect.tables);
+        const event = eventFromTable(table, roll);
+        store.setValue(t.id, event);
+        return true;
+      }
       onProgress(name);
       const v = await askValue(
         currentLine(name, t.value),
@@ -204,10 +317,21 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
     }
     case "number": {
       onProgress(name);
+      // Dice trackers roll in code — the LLM never rolls.
+      if (t.config?.rules?.dice) {
+        const sides = t.config.rules.dice.sides ?? 20;
+        const roll = rollDice(sides);
+        store.setValue(t.id, clampInt(roll, t.config.min ?? 1, t.config.max ?? sides));
+        return true;
+      }
+      // Locked trackers (e.g. DC) keep their value until the task ends.
+      if (t.config?.rules?.locked && t.value != null && t.value !== "") return false;
       const v = await askValue(
         `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
         H("Reply with a single number only."), 16);
-      store.setValue(t.id, firstNumber(v, t.value));
+      const min = t.config.min ?? -Infinity;
+      const max = t.config.max ?? Infinity;
+      store.setValue(t.id, clampInt(firstNumber(v, t.value), min, max));
       return true;
     }
     case "percent": {
@@ -215,7 +339,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const v = await askValue(
         `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
         H("Reply with a single number between 0 and 100 only."), 16);
-      store.setValue(t.id, Math.max(0, Math.min(100, firstNumber(v, t.value))));
+      store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
     case "progress": {
@@ -224,17 +348,34 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const v = await askValue(
         `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
         H("Reply with a single number only."), 16);
-      store.setValue(t.id, { ...cur, current: firstNumber(v, cur.current) });
+      store.setValue(t.id, { ...cur, current: clampInt(firstNumber(v, cur.current), 0, cur.max || 100) });
       return true;
     }
     case "list": {
       onProgress(name);
+      // Aging/cap lists (e.g. Chekhov bullets): code ages and caps,
+      // the LLM only adds a new entry.
+      if (t.config?.rules?.aging) {
+        const aged = ageAndCapBullets(t, t.value ?? []);
+        store.setValue(t.id, aged);
+        const v = await askValue(
+          `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
+          H("Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."), 60);
+        if (v && !/^none$/i.test(v.trim())) {
+          const updated = [...aged, firstLine(v).trim()];
+          store.setValue(t.id, ageAndCapBullets(t, updated));
+        }
+        return true;
+      }
       const items = (t.value ?? []).join(", ") || "(empty)";
       const v = await askValue(
         `Current "${name}": ${items}\nWhat is the updated "${name}" after the recent scene?`,
         H("Reply with a comma-separated list only. Keep unchanged items, remove lost ones, add new ones."), 100);
       if (v) {
-        store.setValue(t.id, firstLine(v).split(",").map((s) => s.trim()).filter(Boolean));
+        let updated = firstLine(v).split(",").map((s) => s.trim()).filter(Boolean);
+        const nb = t.config?.rules?.notebook;
+        if (nb) updated = prunePreserving(updated, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
+        store.setValue(t.id, updated);
       }
       return !!v;
     }
@@ -284,6 +425,19 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         if (autoOnly && row.autoUpdate === false) continue; // per-character 🔁 off
         await fillRowFields(t, row, columns, onProgress, H);
       }
+      // Deterministic rules: periodic checks (ct-based) and off-screen ticks.
+      for (const row of value.rows) {
+        const ticked = tickRow(t, row);
+        if (ticked !== row) {
+          row.fields ??= {};
+          if (ticked.step !== undefined) row.fields.Step = ticked.step;
+        }
+        if (t.config?.rules?.periodic?.length) {
+          const fields = row.fields ?? {};
+          const periodicRow = applyPeriodicRules(t, { ...fields }, columns);
+          if (periodicRow !== fields) row.fields = periodicRow;
+        }
+      }
       store.setValue(t.id, value);
       return true;
     }
@@ -299,7 +453,7 @@ async function fillRowFields(t, row, columns, onProgress, H) {
   for (const col of allCols) {
     if (row.fields?.[col.name] === null) continue; // switched off for this character
     onProgress(`${row.name} \u00b7 ${col.name}`);
-    if (col.kind === "int") {
+    if (col.kind === "int" || col.kind === "percent") {
       const cur = Number(row.fields?.[col.name]) || 0;
       const shown = cur > 0 ? `+${cur}` : String(cur);
       const v = await askValue(
@@ -308,7 +462,10 @@ async function fillRowFields(t, row, columns, onProgress, H) {
         "Change it by -10 to +10 only if a meaningful interaction happened in the recent scene; " +
         "otherwise repeat the current value exactly."), 12);
       const m2 = String(v).match(/[+-]?\d+/);
-      if (m2) { row.fields ??= {}; row.fields[col.name] = parseInt(m2[0], 10); }
+      if (m2) {
+        row.fields ??= {};
+        row.fields[col.name] = clampColumn(col, parseInt(m2[0], 10), cur);
+      }
     } else {
       const v = await askValue(
         `Character: ${row.name}\n` + currentLine(`${row.name}'s ${col.name}`, row.fields?.[col.name]),
@@ -435,7 +592,15 @@ export async function updateCodexAuto(onProgress = () => {}) {
  * at a time. onProgress(label) narrates; returns when done.
  */
 export async function updateAll(onProgress = () => {}, autoOnly = false) {
-  for (const t of store.trackers()) {
+  const order = store.state()?.updateOrder ?? [];
+  const ordered = [...store.trackers()].sort((a, b) => {
+    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+    if (ia === -1 && ib === -1) return 0;
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+  for (const t of ordered) {
     if (!t.aiCanUpdate) continue;
     if (autoOnly && t.autoUpdate === false) continue; // skipped by its per-entry auto switch
     await updateTracker(t, onProgress, autoOnly);
