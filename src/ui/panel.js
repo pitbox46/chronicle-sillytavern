@@ -11,7 +11,7 @@ import { settingsRoot, saveSettings } from "../ctx.js";
 import { RENDERERS, el } from "./cards.js";
 import { openTrackerDialog } from "./dialog.js";
 import { openBriefingDialog } from "./briefingDialog.js";
-import { updateTracker, updateAll } from "../generate.js";
+import { updateTracker, runToolBatch } from "../generate.js";
 import { genSettings } from "./settingsTab.js";
 import { on, emit } from "../bus.js";
 
@@ -116,9 +116,9 @@ export function render() {
   const head = el("div", "chr-head");
   head.appendChild(el("span", "chr-title", "Chronicle"));
 
-  const genAllBtn = iconBtn("\u27f3", "Update all trackers from the recent scene (one tiny AI call per field)");
+  const genAllBtn = iconBtn("\u27f3", "Update all trackers with one tool-calling generation");
   genAllBtn.classList.add("chr-gen");
-  genAllBtn.addEventListener("click", () => runGeneration(() => updateAll(setProgress)));
+  genAllBtn.addEventListener("click", () => runGeneration(() => runToolBatch(setProgress)));
 
   const auto = genSettings().gen?.autoUpdate ?? false;
   const autoBtn = iconBtn("🔁", auto

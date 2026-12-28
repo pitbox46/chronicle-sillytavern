@@ -1,12 +1,12 @@
 /**
  * CHRONICLE — src/generate.js
  * -----------------------------------------------------------
- * Tracker generation: batch LLM values (one askBatch call for
- * all trackers) with a per-field fallback, plus deterministic
+ * Tracker generation: a batch tool-calling prompt — one follow-up
+ * generation after the main reply asks the model to call every
+ * Chronicle tool once (stealth, src/tools.js), plus deterministic
  * rule handling (dice, tableSelect, locked, periodic, tick,
  * bullet aging/cap). The model proposes values; code validates
- * and clamps them. Stealth tools (src/tools.js) use the same
- * helpers for the in-generation path.
+ * and clamps them.
  */
 
 import { ctx, settingsRoot, withGenerationParams } from "./ctx.js";
@@ -130,149 +130,6 @@ export async function askValue(question, hint) {
   return v;
 }
 
-/**
- * Parse a batch answer: a JSON array of {"id", "value"} objects.
- * Tolerates surrounding prose by extracting the [...] substring.
- */
-function parseBatchResponse(raw) {
-  const text = String(raw ?? "").trim();
-  if (!text) return new Map();
-  try {
-    const parsed = JSON.parse(text);
-    if (Array.isArray(parsed)) return new Map(parsed.map((p) => [String(p.id), String(p.value ?? "")]));
-  } catch { /* fall through */ }
-  const start = text.indexOf("[");
-  const end = text.lastIndexOf("]");
-  if (start >= 0 && end > start) {
-    try {
-      const parsed = JSON.parse(text.slice(start, end + 1));
-      if (Array.isArray(parsed)) return new Map(parsed.map((p) => [String(p.id), String(p.value ?? "")]));
-    } catch { /* fall through */ }
-  }
-  return new Map();
-}
-
-/**
- * One mega-call for ALL requests: the scene is processed once and the
- * model answers every value in one JSON array. Returns Map id -> value.
- */
-export async function askBatch(requests, onProgress = () => {}) {
-  if (!requests.length) return new Map();
-  const cfg = genConfig();
-  const scene = recentSceneText();
-  const lines = requests.map((r, i) =>
-    `${i + 1}. id=${r.id}\nQuestion: ${r.question}\n${r.hint}`).join("\n\n");
-  const body =
-    `${castLine()}Recent scene:\n${scene}\n\n` +
-    `Answer ALL of the following requests. Reply with ONLY a JSON array, ` +
-    `one object per request: [{"id": "...", "value": "..."}]. ` +
-    `Every value must be exactly the requested format — no explanations, ` +
-    `no extra text. If a request cannot be answered from the scene, ` +
-    `repeat its current value exactly.\n\n${lines}\n\nAnswer:`;
-  const prompt = cfg.useInstruct ? body : `${cfg.systemPrompt}\n\n${body}`;
-  onProgress(`batch · ${requests.length} values`);
-  const c = ctx();
-  console.debug("[Chronicle] batch:\n" + prompt.slice(-800));
-  let raw;
-  try {
-    raw = await withGenerationParams(() => c.generateRaw({
-      prompt,
-      systemPrompt: cfg.useInstruct ? cfg.systemPrompt : "",
-      instructOverride: !cfg.useInstruct,
-      quietToLoud: false,
-      responseLength: null,
-    }));
-  } catch (err) {
-    raw = await withGenerationParams(() => c.generateRaw(prompt, null, !cfg.useInstruct, false,
-      cfg.useInstruct ? cfg.systemPrompt : "", null));
-  }
-  const parsed = parseBatchResponse(raw);
-  console.debug(`[Chronicle] batch: ${parsed.size}/${requests.length} answers`);
-  return parsed;
-}
-
-function isCodeOnly(t) {
-  return !!(t.config?.rules?.dice || t.config?.rules?.tableSelect || t.config?.rules?.diceOutcome ||
-    (t.config?.rules?.locked && t.value != null && t.value !== ""));
-}
-
-/**
- * Build all LLM requests for one tracker (presence + fields for tables).
- */
-function buildRequests(t) {
-  const name = subjectLabel(t);
-  const reqs = [];
-  if (t.config?.rules?.diceOutcome) return reqs; // computed in code from a tool roll
-  switch (t.type) {
-    case "text":
-      reqs.push({ id: t.id, question: currentLine(name, t.value),
-        hint: trackerHint(t,`Reply with ONLY the current value of "${name}", no explanation.`) });
-      break;
-    case "note":
-      reqs.push({ id: t.id, question: currentLine(name, t.value),
-        hint: trackerHint(t,`Reply with 1-3 short sentences only — the current state of "${name}", no preamble.`) });
-      break;
-    case "number":
-      reqs.push({ id: t.id, question: `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
-        hint: trackerHint(t,`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`) });
-      break;
-    case "percent":
-      reqs.push({ id: t.id, question: `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
-        hint: trackerHint(t,`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`) });
-      break;
-    case "progress": {
-      const cur = t.value ?? { current: 0, max: 100 };
-      reqs.push({ id: t.id, question: `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
-        hint: trackerHint(t,`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`) });
-      break;
-    }
-    case "list": {
-      if (t.config?.rules?.aging) {
-        const aged = ageAndCapBullets(t, t.value ?? []);
-        reqs.push({ id: t.id, question: `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          hint: trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none.") });
-      } else {
-        reqs.push({ id: t.id, question: `Current "${name}": ${(t.value ?? []).join(", ") || "(empty)"}\nWhat is the updated "${name}" after the recent scene?`,
-          hint: trackerHint(t,`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`) });
-      }
-      break;
-    }
-    case "stats":
-      for (const s of t.value ?? []) {
-        const label = s.max !== undefined && s.max !== "" ? `${s.value}/${s.max}` : s.value;
-        reqs.push({ id: `${t.id}:${s.name}`, question: `Current "${s.name}" (${name}): ${label}\nWhat is "${s.name}" now?`,
-          hint: trackerHint(t,`Reply with a single number only — the current value of "${s.name}". Repeat the current value if nothing changed.`) });
-      }
-      break;
-    case "table": {
-      const known = (t.value?.rows ?? []).map((r) => r.name).join(", ") || "(none yet)";
-      reqs.push({ id: `${t.id}:presence`, question: `Known characters so far: ${known}\nList every character physically present in the current scene — on-screen and visible in the recent scene, not off-screen or merely mentioned. Include new characters not yet known. Do not include ${playerName()}.`,
-        hint: "Reply with comma-separated character names only, or the word none if no one is present." });
-      const columns = (t.config.columns ?? []).map(normCol);
-      for (const row of t.value?.rows ?? []) {
-        if (row.present === false) continue;
-        for (const col of [...columns, ...((row.extraCols ?? []).map(normCol))]) {
-          if (row.fields?.[col.name] === null || col.onlyVia) continue;
-          const numeric = col.kind === "int" || col.kind === "percent";
-          const cur = Number(row.fields?.[col.name]) || 0;
-          const bounds = col.min != null && col.max != null ? ` Value is between ${col.min} and ${col.max}.` : "";
-          reqs.push({
-            id: `${t.id}:${row.name}:${col.name}`,
-            question: numeric
-              ? `Character: ${row.name}\nCurrent "${row.name}'s ${col.name}": ${cur > 0 ? `+${cur}` : String(cur)}\nWhat is it now?`
-              : `Character: ${row.name}\n` + currentLine(`${row.name}'s ${col.name}`, row.fields?.[col.name]),
-            hint: numeric
-              ? trackerHint(t,`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
-              : (col.name.toLowerCase() === "thoughts"
-                  ? `Reply with ONE short sentence (max 15 words) of ${row.name}'s current internal thought. Nothing longer.`
-                  : `Reply with a few words only — just the current value of "${col.name}", no explanation.`) });
-        }
-      }
-      break;
-    }
-  }
-  return reqs;
-}
 
 /** Deterministic post-rules for a table value (tick + periodic). */
 export function applyTablePostRules(t, value, columns) {
@@ -289,132 +146,6 @@ export function applyTablePostRules(t, value, columns) {
     }
   }
   return value;
-}
-
-/**
- * Apply one tracker from batch answers. Returns {applied, newRequests}:
- * applied = number of answers applied (0 -> per-field fallback);
- * newRequests = field requests for newly discovered rows, for a
- * second batch pass instead of per-field fills.
- */
-async function applyBatch(t, answers, onProgress) {
-  const name = subjectLabel(t);
-  let applied = 0;
-  switch (t.type) {
-    case "text": {
-      const v = answers.get(t.id);
-      if (v) { store.setValue(t.id, firstLine(v)); applied++; }
-      break;
-    }
-    case "note": {
-      const v = answers.get(t.id);
-      if (v) { store.setValue(t.id, v); applied++; }
-      break;
-    }
-    case "number": {
-      const v = answers.get(t.id);
-      if (v) { store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? -Infinity, t.config.max ?? Infinity)); applied++; }
-      break;
-    }
-    case "percent": {
-      const v = answers.get(t.id);
-      if (v) { store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? 0, t.config.max ?? 100)); applied++; }
-      break;
-    }
-    case "progress": {
-      const cur = t.value ?? { current: 0, max: 100 };
-      const v = answers.get(t.id);
-      if (v) { store.setValue(t.id, { ...cur, current: clampInt(firstNumber(v, cur.current), 0, cur.max || 100) }); applied++; }
-      break;
-    }
-    case "list": {
-      if (t.config?.rules?.aging) {
-        const aged = ageAndCapBullets(t, t.value ?? []);
-        store.setValue(t.id, aged);
-        const v = answers.get(t.id);
-        if (v && !/^none$/i.test(v.trim())) {
-          store.setValue(t.id, ageAndCapBullets(t, [...aged, firstLine(v).trim()]));
-          applied++;
-        }
-        return { applied, newRequests: [] };
-      }
-      const v = answers.get(t.id);
-      if (v) {
-        let updated = firstLine(v).split(",").map((s) => s.trim()).filter(Boolean);
-        const nb = t.config?.rules?.notebook;
-        if (nb) updated = prunePreserving(updated, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
-        store.setValue(t.id, updated);
-        applied++;
-      }
-      break;
-    }
-    case "stats": {
-      const stats = structuredClone(t.value ?? []);
-      for (const s of stats) {
-        const v = answers.get(`${t.id}:${s.name}`);
-        if (v) { s.value = firstNumber(v, s.value); applied++; }
-      }
-      store.setValue(t.id, stats);
-      break;
-    }
-    case "table": {
-      const value = structuredClone(t.value ?? { rows: [] });
-      const columns = (t.config.columns ?? []).map(normCol);
-      const raw = answers.get(`${t.id}:presence`) ?? "";
-      if (raw) applied++;
-      const names = firstLine(raw).split(",")
-        .map((n) => n.trim().replace(/^(and|&)\s+/i, ""))
-        .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase() && !/^none$/i.test(n));
-      for (const row of value.rows) row.present = names.some((n) => n.toLowerCase() === row.name.toLowerCase());
-      const newRows = [];
-      for (const n of names) {
-        if (!value.rows.some((r) => r.name.toLowerCase() === n.toLowerCase())) {
-          value.rows.push({ name: n, present: true, fields: {} });
-          newRows.push(n);
-          try { cx.ensurePerson(n, true); } catch (e) { console.error("[Chronicle] codex link:", e); }
-        }
-      }
-      for (const row of value.rows) {
-        if (row.present === false) continue;
-        for (const col of [...columns, ...((row.extraCols ?? []).map(normCol))]) {
-          if (row.fields?.[col.name] === null || col.onlyVia) continue;
-          const v = answers.get(`${t.id}:${row.name}:${col.name}`);
-          if (!v) continue;
-          if (col.kind === "int" || col.kind === "percent") {
-            const m2 = String(v).match(/[+-]?\d+/);
-            if (m2) { row.fields ??= {}; row.fields[col.name] = clampColumn(col, parseInt(m2[0], 10), Number(row.fields?.[col.name]) || 0); applied++; }
-          } else {
-            row.fields ??= {}; row.fields[col.name] = firstLine(v); applied++;
-          }
-        }
-      }
-      // New rows have no batch answers yet — queue their field
-      // requests for a second batch pass (not per-field calls).
-      const newRequests = [];
-      for (const n of newRows) {
-        for (const col of columns) {
-          if (col.onlyVia) continue;
-          const numeric = col.kind === "int" || col.kind === "percent";
-          const bounds = col.min != null && col.max != null ? ` Value is between ${col.min} and ${col.max}.` : "";
-          newRequests.push({
-            id: `${t.id}:${n}:${col.name}`,
-            question: numeric
-              ? `Character: ${n}\nCurrent "${n}'s ${col.name}": 0\nWhat is it now?`
-              : `Character: ${n}\n` + currentLine(`${n}'s ${col.name}`, ""),
-            hint: numeric
-              ? trackerHint(t,`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
-              : (col.name.toLowerCase() === "thoughts"
-                  ? `Reply with ONE short sentence (max 15 words) of ${n}'s current internal thought. Nothing longer.`
-                  : `Reply with a few words only — just the current value of "${col.name}", no explanation.`),
-          });
-        }
-      }
-      applyTablePostRules(t, value, columns);
-      store.setValue(t.id, value);
-      return { applied, newRequests };
-    }
-  }
-  return { applied, newRequests: [] };
 }
 
 /**
@@ -891,13 +622,29 @@ export async function updateCodexAuto(onProgress = () => {}) {
   }
 }
 
+/** Slug for a tracker name -> tool name (same as src/tools.js). */
+const toolSlug = (name) =>
+  "chronicle_" + String(name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
+
+/** Short summary of a tracker's current value, for the tool prompt. */
+function currentSummary(t) {
+  const v = t.value;
+  if (v == null || v === "") return "";
+  if (Array.isArray(v)) return v.join(", ");
+  if (v && typeof v === "object" && Array.isArray(v.rows)) return v.rows.map((r) => r.name).join(", ");
+  if (v && typeof v === "object" && "current" in v) return `${v.current}/${v.max}`;
+  return String(v);
+}
+
 /**
- * Update every tracker marked "AI can update", one micro-call
- * at a time. onProgress(label) narrates; returns when done.
+ * The batch tool-calling prompt: one follow-up generation after the
+ * main reply, asking the model to call every Chronicle tool once.
+ * Replaces the old askBatch JSON pass — the model makes real tool
+ * calls (stealth), and applyToolCall validates/clamps them in code.
+ * autoOnly: skip trackers with autoUpdate off. skipIds: already
+ * invoked this turn (partial-fill).
  */
-export async function updateAll(onProgress = () => {}, autoOnly = false, skipIds = null) {
-  // skipIds: tracker ids already updated by tool calls this turn —
-  // partial-fill only processes the trackers the model skipped.
+export async function runToolBatch(onProgress = () => {}, autoOnly = false, skipIds = null) {
   const order = store.state()?.updateOrder ?? [];
   const ordered = [...store.trackers()].sort((a, b) => {
     const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
@@ -906,58 +653,29 @@ export async function updateAll(onProgress = () => {}, autoOnly = false, skipIds
     if (ib === -1) return -1;
     return ia - ib;
   });
-  // Phase 1: code-only trackers (dice rolls, tableSelect, locked DC)
-  // in updateOrder — e.g. World Sim Roll must roll before World Sim Event.
-  for (const t of ordered) {
-    if (skipIds?.has(t.id)) continue;
-    if (!t.aiCanUpdate || !isCodeOnly(t)) continue;
-    if (autoOnly && t.autoUpdate === false) continue;
-    await updateTracker(t, onProgress, autoOnly);
-  }
-  // Phase 2: every LLM value in ONE batch call — the scene is
-  // processed once instead of once per field.
-  const requests = [];
-  for (const t of ordered) {
-    if (skipIds?.has(t.id)) continue;
-    if (!t.aiCanUpdate || isCodeOnly(t)) continue;
-    if (autoOnly && t.autoUpdate === false) continue;
-    requests.push(...buildRequests(t));
-  }
-  if (requests.length) {
-    const answers = await askBatch(requests, onProgress);
-    const newRequests = [];
-    for (const t of ordered) {
-      if (skipIds?.has(t.id)) continue;
-      if (!t.aiCanUpdate || isCodeOnly(t)) continue;
-      if (autoOnly && t.autoUpdate === false) continue;
-      const { applied, newRequests: nr } = await applyBatch(t, answers, onProgress);
-      if (applied === 0) await updateTracker(t, onProgress, autoOnly); // per-field fallback
-      else newRequests.push(...nr);
-    }
-    // Second batch: fields for newly discovered rows (still one call).
-    if (newRequests.length) {
-      const answers2 = await askBatch(newRequests, onProgress);
-      for (const t of ordered) {
-        if (skipIds?.has(t.id)) continue;
-        if (t.type !== "table") continue;
-        const columns = (t.config.columns ?? []).map(normCol);
-        const value = structuredClone(t.value ?? { rows: [] });
-        for (const row of value.rows) {
-          for (const col of columns) {
-            if (col.onlyVia) continue;
-            const v = answers2.get(`${t.id}:${row.name}:${col.name}`);
-            if (!v) continue;
-            if (col.kind === "int" || col.kind === "percent") {
-              const m2 = String(v).match(/[+-]?\d+/);
-              if (m2) { row.fields ??= {}; row.fields[col.name] = clampColumn(col, parseInt(m2[0], 10), Number(row.fields?.[col.name]) || 0); }
-            } else {
-              row.fields ??= {}; row.fields[col.name] = firstLine(v);
-            }
-          }
-        }
-        store.setValue(t.id, value);
-      }
-    }
+  const todo = ordered.filter((t) =>
+    t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id));
+  if (!todo.length) return;
+  const lines = todo.map((t, i) => {
+    const cur = currentSummary(t);
+    const hint = t.config?.genHint ? ` ${t.config.genHint}` : "";
+    return `${i + 1}. ${toolSlug(t.name)} (${t.name})${cur ? ` — current: ${cur}` : ""}${hint}`;
+  }).join("\n");
+  const prompt =
+    `${castLine()}\n\n` +
+    `Do not write prose. Call every tool below exactly once, in this order, ` +
+    `with typed parameters (integers within their declared ranges). ` +
+    `The scene is in the chat above — use only what it shows. ` +
+    `Do not print tracker values in text; the tools store them.\n\n${lines}\n\n` +
+    `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
+    `World Sim Roll and DnD DC are rolled/computed by code — call them without guessing values. ` +
+    `Call all of them — a skipped tool leaves its tracker stale.`;
+  onProgress(`tool batch · ${todo.length} tools`);
+  console.debug("[Chronicle] tool batch:\n" + prompt);
+  try {
+    await ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: true, depth: 1 });
+  } catch (err) {
+    console.error("[Chronicle] tool batch failed:", err);
   }
   // Codex joins the auto pass only through its own opt-in flags.
   if (autoOnly) await updateCodexAuto(onProgress);

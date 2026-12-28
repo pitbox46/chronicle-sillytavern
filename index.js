@@ -30,10 +30,10 @@ import { refreshInjection } from "./src/inject.js";
 import { mountSettingsTab } from "./src/ui/settingsTab.js";
 import { mountCodexStrip, render as renderCodex } from "./src/ui/codexPanel.js";
 import { on, emit } from "./src/bus.js";
-import { updateAll } from "./src/generate.js";
+import { runToolBatch } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
 import { markSeen, trackers } from "./src/store.js";
-import { registerTools, toolsUsedThisTurn, toolCountThisTurn, invokedTrackerIds, resetToolsUsed } from "./src/tools.js";
+import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
@@ -52,7 +52,16 @@ import { registerTools, toolsUsedThisTurn, toolCountThisTurn, invokedTrackerIds,
   registerTools(); // boot: tools for the current chat's trackers
   let justGenerated = false;
   let generationSeq = 0;
-  onEvent("GENERATION_STARTED", () => { refreshInjection(); justGenerated = true; generationSeq++; resetToolsUsed(); });
+  // batchSeq: the generationSeq of a tool-batch follow-up generation.
+  // Its MESSAGE_RECEIVED (if the model wrote text) must not re-trigger
+  // the batch; a deleted message leaves a stale seq, which the next
+  // GENERATION_STARTED increments past — so no guard is needed there.
+  let batchSeq = -1;
+  let batchPending = false;
+  onEvent("GENERATION_STARTED", () => {
+    refreshInjection(); justGenerated = true; generationSeq++; resetToolsUsed();
+    if (batchPending) { batchSeq = generationSeq; batchPending = false; }
+  });
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
 
@@ -69,45 +78,16 @@ import { registerTools, toolsUsedThisTurn, toolCountThisTurn, invokedTrackerIds,
     if (!last || last.is_user || last.is_system || chat.length <= 1) return; // opening greeting only
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) return;
-    // MESSAGE_RECEIVED fires before runTools executes
-    // (finalizeIntermediaryMessage emits it first), and no event
-    // fires when stealth runTools finishes — so the batch decision
-    // must wait for quiescence: keep polling while the tool
-    // invocation count is still rising, and only decide once it
-    // has been stable for 5 polls (1.5s). If no tool ever runs,
-    // decide after 9s as before; if a new generation starts
-    // mid-poll, abandon this decision (the new generation owns
-    // the flag now).
-    // Decide once quiescent: if every updatable tracker was invoked,
-    // nothing to do; if only some were, fill just the missing ones
-    // (partial-fill); if none ran, run the full batch.
-    const decide = () => {
-      const used = toolsUsedThisTurn();
-      const invoked = new Set(invokedTrackerIds());
-      const missing = trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id));
-      resetToolsUsed();
-      if (!used) {
-        console.log("[Chronicle] no tools invoked — running batch fallback");
-        emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
-        return;
-      }
-      if (!missing) return; // all trackers invoked — no batch needed
-      console.log(`[Chronicle] partial tool use — filling only missing trackers (${invoked.size} invoked)`);
-      emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true, invoked));
-    };
-    const seq = generationSeq;
-    let polls = 0, lastCount = -1, quietPolls = 0;
-    const poll = () => {
-      if (generationSeq !== seq) return; // superseded by a new generation
-      const count = toolCountThisTurn();
-      if (count !== lastCount) { lastCount = count; quietPolls = 0; }
-      else quietPolls++;
-      if (toolsUsedThisTurn() && quietPolls >= 5) { decide(); return; }
-      if (++polls >= 100) { decide(); return; } // hard cap 30s: decide on whatever ran
-      if (polls >= 30 && !toolsUsedThisTurn()) { decide(); return; }
-      setTimeout(poll, 300);
-    };
-    poll();
+    if (generationSeq === batchSeq) { batchSeq = -1; return; } // tool-batch follow-up, not a real reply
+    // The main generation no longer calls tools — a separate tool
+    // batch prompt runs now, listing only trackers not already
+    // invoked this turn (partial-fill).
+    const invoked = new Set(invokedTrackerIds());
+    resetToolsUsed();
+    if (!trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id))) return; // all invoked
+    batchPending = true;
+    console.log(`[Chronicle] running tool batch (${invoked.size} already invoked)`);
+    emit("run-gen", () => runToolBatch((label) => emit("gen-progress", label), true, invoked));
   });
 
   console.log("[Chronicle] ready.");
