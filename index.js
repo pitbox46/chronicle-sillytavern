@@ -33,7 +33,7 @@ import { on, emit } from "./src/bus.js";
 import { updateAll } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
 import { markSeen } from "./src/store.js";
-import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js";
+import { registerTools, toolsUsedThisTurn, toolCountThisTurn, resetToolsUsed } from "./src/tools.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
@@ -51,7 +51,8 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
   onEvent("CHAT_CHANGED", () => { render(); renderCodex(); refreshInjection(); registerTools(); });
   registerTools(); // boot: tools for the current chat's trackers
   let justGenerated = false;
-  onEvent("GENERATION_STARTED", () => { refreshInjection(); justGenerated = true; resetToolsUsed(); });
+  let generationSeq = 0;
+  onEvent("GENERATION_STARTED", () => { refreshInjection(); justGenerated = true; generationSeq++; resetToolsUsed(); });
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
 
@@ -68,16 +69,36 @@ import { registerTools, toolsUsedThisTurn, resetToolsUsed } from "./src/tools.js
     if (!last || last.is_user || last.is_system || chat.length <= 1) return; // opening greeting only
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) return;
-    // MESSAGE_RECEIVED fires before runTools executes (finalizeIntermediaryMessage
-    // emits it first), so poll: tools invoke right after; run the batch only
-    // if no tool was invoked within the poll window (9s — generous for many
-    // sequential invocations).
-    let polls = 0;
+    // MESSAGE_RECEIVED fires before runTools executes
+    // (finalizeIntermediaryMessage emits it first), and no event
+    // fires when stealth runTools finishes — so the batch decision
+    // must wait for quiescence: keep polling while the tool
+    // invocation count is still rising, and only decide once it
+    // has been stable for 5 polls (1.5s). If no tool ever runs,
+    // decide after 9s as before; if a new generation starts
+    // mid-poll, abandon this decision (the new generation owns
+    // the flag now).
+    const seq = generationSeq;
+    let polls = 0, lastCount = -1, quietPolls = 0;
     const poll = () => {
-      if (toolsUsedThisTurn()) { resetToolsUsed(); return; }
-      if (++polls < 30) { setTimeout(poll, 300); return; }
-      console.log("[Chronicle] no tools invoked — running batch fallback");
-      emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
+      if (generationSeq !== seq) return; // superseded by a new generation
+      const count = toolCountThisTurn();
+      if (count !== lastCount) { lastCount = count; quietPolls = 0; }
+      else quietPolls++;
+      if (toolsUsedThisTurn() && quietPolls >= 5) { resetToolsUsed(); return; }
+      if (++polls >= 100) { // hard cap 30s: decide on whatever ran
+        if (!toolsUsedThisTurn()) {
+          console.log("[Chronicle] no tools invoked — running batch fallback");
+          emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
+        } else resetToolsUsed();
+        return;
+      }
+      if (polls >= 30 && !toolsUsedThisTurn()) {
+        console.log("[Chronicle] no tools invoked — running batch fallback");
+        emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
+        return;
+      }
+      setTimeout(poll, 300);
     };
     poll();
   });

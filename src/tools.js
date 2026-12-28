@@ -19,10 +19,14 @@ import { clampInt, rollDice, selectTable, eventFromTable, diceOutcome } from "./
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, sceneCounts } from "./generate.js";
 import { emit } from "./bus.js";
 
-/** Whether any Chronicle tool was invoked since the last reset. */
+/** Whether any Chronicle tool was invoked since the last reset,
+ *  and how many invocations have run (for quiescence polling:
+ *  the batch decision waits until the count stops changing). */
 let toolsUsed = false;
-export function resetToolsUsed() { toolsUsed = false; }
+let toolCount = 0;
+export function resetToolsUsed() { toolsUsed = false; toolCount = 0; }
 export function toolsUsedThisTurn() { return toolsUsed; }
+export function toolCountThisTurn() { return toolCount; }
 
 /** Slug for a tracker name -> tool name. */
 export function toolName(t) {
@@ -89,6 +93,7 @@ export function applyToolCall(t, args = {}) {
   const r = t.config?.rules ?? {};
   const columns = (t.config.columns ?? []).map(normCol);
   toolsUsed = true;
+  toolCount++;
 
   // Code-only: dice roll (World Sim Roll) — roll in code.
   if (r.dice) {
