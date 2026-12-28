@@ -1,15 +1,18 @@
 /**
  * CHRONICLE — src/generate.js
  * -----------------------------------------------------------
- * The heart of the design: the model only ever answers with a
- * VALUE ("guarded", "45", "sword, rope, torch") — never with
- * structure. One tiny request per field. Nothing to parse,
- * nothing to repair, nothing to break.
+ * Tracker generation: batch LLM values (one askBatch call for
+ * all trackers) with a per-field fallback, plus deterministic
+ * rule handling (dice, tableSelect, locked, periodic, tick,
+ * bullet aging/cap). The model proposes values; code validates
+ * and clamps them. Stealth tools (src/tools.js) use the same
+ * helpers for the in-generation path.
  */
 
 import { ctx, settingsRoot, withGenerationParams } from "./ctx.js";
 import { normCol } from "./schema.js";
 import * as cx from "./codex.js";
+import * as store from "./store.js";
 import {
   clampInt, rollDice, applyPeriodic, ageBullets, capList,
   selectTable, eventFromTable,
@@ -19,7 +22,6 @@ import {
 function playerName() {
   return ctx().name1 || "the player";
 }
-import * as store from "./store.js";
 
 /* ---------- context snippet ---------- */
 
@@ -67,6 +69,15 @@ function subjectLabel(t) {
 function castLine() {
   const name2 = ctx().name2;
   return name2 ? `This roleplay's main character: ${name2}.\n` : "";
+}
+
+/**
+ * Append a tracker's rule prose (config.prompt) and genHint to a
+ * hint. Used for numeric/scalar fills only — presence discovery
+ * and text columns use format-only hints (see fillRowFields).
+ */
+function trackerHint(t, base) {
+  return [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
 }
 
 /**
@@ -181,7 +192,7 @@ export async function askBatch(requests, onProgress = () => {}) {
 }
 
 function isCodeOnly(t) {
-  return !!(t.config?.rules?.dice || t.config?.rules?.tableSelect ||
+  return !!(t.config?.rules?.dice || t.config?.rules?.tableSelect || t.config?.rules?.diceOutcome ||
     (t.config?.rules?.locked && t.value != null && t.value !== ""));
 }
 
@@ -190,39 +201,39 @@ function isCodeOnly(t) {
  */
 function buildRequests(t) {
   const name = subjectLabel(t);
-  const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
   const reqs = [];
+  if (t.config?.rules?.diceOutcome) return reqs; // computed in code from a tool roll
   switch (t.type) {
     case "text":
       reqs.push({ id: t.id, question: currentLine(name, t.value),
-        hint: H(`Reply with ONLY the current value of "${name}", no explanation.`) });
+        hint: trackerHint(t,`Reply with ONLY the current value of "${name}", no explanation.`) });
       break;
     case "note":
       reqs.push({ id: t.id, question: currentLine(name, t.value),
-        hint: H(`Reply with 1-3 short sentences only — the current state of "${name}", no preamble.`) });
+        hint: trackerHint(t,`Reply with 1-3 short sentences only — the current state of "${name}", no preamble.`) });
       break;
     case "number":
       reqs.push({ id: t.id, question: `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
-        hint: H(`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`) });
+        hint: trackerHint(t,`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`) });
       break;
     case "percent":
       reqs.push({ id: t.id, question: `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
-        hint: H(`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`) });
+        hint: trackerHint(t,`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`) });
       break;
     case "progress": {
       const cur = t.value ?? { current: 0, max: 100 };
       reqs.push({ id: t.id, question: `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
-        hint: H(`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`) });
+        hint: trackerHint(t,`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`) });
       break;
     }
     case "list": {
       if (t.config?.rules?.aging) {
         const aged = ageAndCapBullets(t, t.value ?? []);
         reqs.push({ id: t.id, question: `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          hint: H("Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none.") });
+          hint: trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none.") });
       } else {
         reqs.push({ id: t.id, question: `Current "${name}": ${(t.value ?? []).join(", ") || "(empty)"}\nWhat is the updated "${name}" after the recent scene?`,
-          hint: H(`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`) });
+          hint: trackerHint(t,`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`) });
       }
       break;
     }
@@ -230,7 +241,7 @@ function buildRequests(t) {
       for (const s of t.value ?? []) {
         const label = s.max !== undefined && s.max !== "" ? `${s.value}/${s.max}` : s.value;
         reqs.push({ id: `${t.id}:${s.name}`, question: `Current "${s.name}" (${name}): ${label}\nWhat is "${s.name}" now?`,
-          hint: H(`Reply with a single number only — the current value of "${s.name}". Repeat the current value if nothing changed.`) });
+          hint: trackerHint(t,`Reply with a single number only — the current value of "${s.name}". Repeat the current value if nothing changed.`) });
       }
       break;
     case "table": {
@@ -251,7 +262,7 @@ function buildRequests(t) {
               ? `Character: ${row.name}\nCurrent "${row.name}'s ${col.name}": ${cur > 0 ? `+${cur}` : String(cur)}\nWhat is it now?`
               : `Character: ${row.name}\n` + currentLine(`${row.name}'s ${col.name}`, row.fields?.[col.name]),
             hint: numeric
-              ? H(`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
+              ? trackerHint(t,`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
               : (col.name.toLowerCase() === "thoughts"
                   ? `Reply with ONE short sentence (max 15 words) of ${row.name}'s current internal thought. Nothing longer.`
                   : `Reply with a few words only — just the current value of "${col.name}", no explanation.`) });
@@ -380,7 +391,6 @@ async function applyBatch(t, answers, onProgress) {
       // New rows have no batch answers yet — queue their field
       // requests for a second batch pass (not per-field calls).
       const newRequests = [];
-      const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
       for (const n of newRows) {
         for (const col of columns) {
           if (col.onlyVia) continue;
@@ -392,7 +402,7 @@ async function applyBatch(t, answers, onProgress) {
               ? `Character: ${n}\nCurrent "${n}'s ${col.name}": 0\nWhat is it now?`
               : `Character: ${n}\n` + currentLine(`${n}'s ${col.name}`, ""),
             hint: numeric
-              ? H(`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
+              ? trackerHint(t,`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} Change it only if a meaningful interaction happened in the recent scene; otherwise repeat the current value exactly.`)
               : (col.name.toLowerCase() === "thoughts"
                   ? `Reply with ONE short sentence (max 15 words) of ${n}'s current internal thought. Nothing longer.`
                   : `Reply with a few words only — just the current value of "${col.name}", no explanation.`),
@@ -557,7 +567,7 @@ export function prunePreserving(items, max, prefix) {
 }
 
 /** Count present/off-screen rows across table trackers (for tableSelect). */
-function sceneCounts() {
+export function sceneCounts() {
   let named = 0, offScreen = 0;
   for (const t of store.trackers()) {
     if (t.type !== "table") continue;
@@ -578,13 +588,12 @@ function sceneCounts() {
  */
 export async function updateTracker(t, onProgress = () => {}, autoOnly = false) {
   const name = subjectLabel(t);
-  // Tracker rule prose (e.g. Bonds: "NEVER raise BOND directly…",
-  // Sparks/Grudge caps) must reach the model — it was previously
-  // never injected, so only the generic hint applied.
-  const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
 
   switch (t.type) {
     case "text": {
+      // diceOutcome (e.g. DnD Outcome): code computes it from a roll + the
+      // locked DC via the tool — the batch path has no roll, so skip.
+      if (t.config?.rules?.diceOutcome) return false;
       // tableSelect: code picks the event from the roll + off-screen count.
       if (t.config?.rules?.tableSelect) {
         onProgress(name);
@@ -599,7 +608,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       onProgress(name);
       const v = await askValue(
         currentLine(name, t.value),
-        H(`Reply with ONLY the current value of "${name}", no explanation.`));
+        trackerHint(t,`Reply with ONLY the current value of "${name}", no explanation.`));
       if (v) store.setValue(t.id, firstLine(v));
       return !!v;
     }
@@ -607,7 +616,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       onProgress(name);
       const v = await askValue(
         currentLine(name, t.value),
-        H(`Reply with 1-3 short sentences only — the current state of "${name}", no preamble.`));
+        trackerHint(t,`Reply with 1-3 short sentences only — the current state of "${name}", no preamble.`));
       if (v) store.setValue(t.id, v);
       return !!v;
     }
@@ -624,7 +633,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       if (t.config?.rules?.locked && t.value != null && t.value !== "") return false;
       const v = await askValue(
         `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
-        H(`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`));
+        trackerHint(t,`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`));
       const min = t.config.min ?? -Infinity;
       const max = t.config.max ?? Infinity;
       store.setValue(t.id, clampInt(firstNumber(v, t.value), min, max));
@@ -634,7 +643,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       onProgress(name);
       const v = await askValue(
         `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
-        H(`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`));
+        trackerHint(t,`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`));
       store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
@@ -643,7 +652,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const cur = t.value ?? { current: 0, max: 100 };
       const v = await askValue(
         `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
-        H(`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`));
+        trackerHint(t,`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`));
       store.setValue(t.id, { ...cur, current: clampInt(firstNumber(v, cur.current), 0, cur.max || 100) });
       return true;
     }
@@ -656,7 +665,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         store.setValue(t.id, aged);
         const v = await askValue(
           `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          H("Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."));
+          trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."));
         if (v && !/^none$/i.test(v.trim())) {
           const updated = [...aged, firstLine(v).trim()];
           store.setValue(t.id, ageAndCapBullets(t, updated));
@@ -666,7 +675,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const items = (t.value ?? []).join(", ") || "(empty)";
       const v = await askValue(
         `Current "${name}": ${items}\nWhat is the updated "${name}" after the recent scene?`,
-        H(`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`));
+        trackerHint(t,`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`));
       if (v) {
         let updated = firstLine(v).split(",").map((s) => s.trim()).filter(Boolean);
         const nb = t.config?.rules?.notebook;
@@ -682,7 +691,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         const label = s.max !== undefined && s.max !== "" ? `${s.value}/${s.max}` : s.value;
         const v = await askValue(
           `Current "${s.name}" (${name}): ${label}\nWhat is "${s.name}" now?`,
-          H(`Reply with a single number only — the current value of "${s.name}". Repeat the current value if nothing changed.`));
+          trackerHint(t,`Reply with a single number only — the current value of "${s.name}". Repeat the current value if nothing changed.`));
         s.value = firstNumber(v, s.value);
       }
       store.setValue(t.id, stats);
@@ -721,7 +730,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       for (const row of value.rows) {
         if (row.present === false) continue;
         if (autoOnly && row.autoUpdate === false) continue; // per-character 🔁 off
-        await fillRowFields(t, row, columns, onProgress, H);
+        await fillRowFields(t, row, columns, onProgress);
       }
       // Deterministic rules: periodic checks (ct-based) and off-screen ticks.
       applyTablePostRules(t, value, columns);
@@ -734,7 +743,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
 }
 
 /** Fill one character row's fields (used by table update and per-row \u21bb). */
-async function fillRowFields(t, row, columns, onProgress, H) {
+async function fillRowFields(t, row, columns, onProgress) {
   // Shared table columns + this character's private extra fields.
   const allCols = [...columns, ...((row.extraCols ?? []).map(normCol))];
   for (const col of allCols) {
@@ -752,7 +761,7 @@ async function fillRowFields(t, row, columns, onProgress, H) {
       const bounds = col.min != null && col.max != null ? ` Value is between ${col.min} and ${col.max}.` : "";
       const v = await askValue(
         `Character: ${row.name}\nCurrent "${row.name}'s ${col.name}": ${shown}\nWhat is it now?`,
-        H(`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} ` +
+        trackerHint(t,`Reply with a single signed integer only (e.g. +15, -8, 0).${bounds} ` +
         "Change it only if a meaningful interaction happened in the recent scene; " +
         "otherwise repeat the current value exactly."));
       const m2 = String(v).match(/[+-]?\d+/);
@@ -776,15 +785,11 @@ async function fillRowFields(t, row, columns, onProgress, H) {
 
 /** Update ONE character row of a table tracker (the per-row \u21bb). */
 export async function updateTableRow(t, rowName, onProgress = () => {}) {
-  // Tracker rule prose (e.g. Bonds: "NEVER raise BOND directly…",
-  // Sparks/Grudge caps) must reach the model — it was previously
-  // never injected, so only the generic hint applied.
-  const H = (base) => [base, t.config?.genHint, t.config?.prompt].filter(Boolean).join(" ");
   const value = structuredClone(t.value ?? { rows: [] });
   const columns = (t.config.columns ?? []).map(normCol);
   const row = value.rows.find((r) => r.name === rowName);
   if (!row) return;
-  await fillRowFields(t, row, columns, onProgress, H);
+  await fillRowFields(t, row, columns, onProgress);
   store.setValue(t.id, value);
 }
 

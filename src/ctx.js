@@ -96,12 +96,6 @@ export function onEvent(name, handler) {
   c.eventSource?.on?.(key, handler);
 }
 
-/** Current chat id (null when no chat is open). */
-export function chatId() {
-  const c = ctx();
-  return c.chatId ?? c.getCurrentChatId?.() ?? null;
-}
-
 /**
  * Inject text into the prompt at IN_CHAT position, system role.
  * Wraps ST's setExtensionPrompt with defensive constant lookup:

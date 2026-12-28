@@ -16,7 +16,7 @@ import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
 import { clampInt, rollDice, selectTable, eventFromTable, diceOutcome } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, sceneCounts } from "./generate.js";
 import { emit } from "./bus.js";
 
 /** Whether any Chronicle tool was invoked since the last reset. */
@@ -40,8 +40,21 @@ function columnParam(col) {
   return { type: "string", description: `${col.name} value` };
 }
 
+/**
+ * Build the JSON-schema parameters for one tracker tool, from its
+ * type and rules. Dice/tableSelect/diceOutcome tools take no
+ * guessable value (code computes them); locked tools take one
+ * integer, clamped by min/max; table tools take rows.
+ */
 export function buildParameters(t) {
   const r = t.config?.rules ?? {};
+  if (r.diceOutcome) {
+    const sides = r.diceOutcome.sides ?? 20;
+    return { type: "object", properties: {
+      roll: { type: "integer", minimum: 1, maximum: sides, description: `Roll against the locked ${r.diceOutcome.dcFrom ?? "DC"}` },
+      mods: { type: "integer", description: "Modifiers applied to the roll" },
+    }, required: ["roll"] };
+  }
   switch (t.type) {
     case "text": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name}` } }, required: ["value"] };
     case "note": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name} (1-3 short sentences)` } }, required: ["value"] };
@@ -66,18 +79,12 @@ export function buildParameters(t) {
   }
 }
 
-function sceneCounts() {
-  let named = 0, offScreen = 0;
-  for (const t of store.trackers()) {
-    if (t.type !== "table") continue;
-    for (const r of t.value?.rows ?? []) {
-      if (r.name) named++;
-      if (r.present === false) offScreen++;
-    }
-  }
-  return { named, offScreen };
-}
-
+/**
+ * Apply one tool invocation: validate/clamp the arguments and
+ * write the tracker value. Code-only rules (dice, tableSelect,
+ * diceOutcome, locked) compute the value here; the model only
+ * proposes roll/values. Returns true if a value was written.
+ */
 export function applyToolCall(t, args = {}) {
   const r = t.config?.rules ?? {};
   const columns = (t.config.columns ?? []).map(normCol);
@@ -103,13 +110,14 @@ export function applyToolCall(t, args = {}) {
     store.setValue(t.id, eventFromTable(table, roll));
     return true;
   }
-  // Code-only: DnD outcome — compute from roll + locked DC.
-  if (t.name === "DnD Outcome") {
-    const dcT = store.trackers().find((x) => x.name === "DnD DC");
+  // Code-only: diceOutcome — compute from a roll + the locked DC
+  // named by rules.diceOutcome.dcFrom (generic, not tracker-name based).
+  if (r.diceOutcome) {
+    const dcT = store.trackers().find((x) => x.name === r.diceOutcome.dcFrom);
     const dc = Number(dcT?.value) || 0;
     const roll = Number(args.roll);
     if (!roll || !dc) return false;
-    const o = diceOutcome(roll, dc, Number(args.mods) || 0);
+    const o = diceOutcome(roll, dc, Number(args.mods) || 0, r.diceOutcome.sides ?? 20);
     store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
     return true;
   }
@@ -192,10 +200,22 @@ export function applyToolCall(t, args = {}) {
   }
 }
 
+/** Names currently registered, so re-registering after a preset
+ *  load removes stale tools for trackers that no longer exist. */
+let registeredNames = new Set();
+
+/**
+ * Register one stealth tool per aiCanUpdate tracker. Stealth
+ * tools run during the main generation with no follow-up
+ * generation; formatMessage returns null to suppress the
+ * per-invocation toast flood.
+ */
 export function registerTools() {
+  unregisterTools(); // clear previous set first (register overwrites, but stale names linger)
   console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
+    registeredNames.add(toolName(t));
     ToolManager.registerFunctionTool({
       name: toolName(t),
       displayName: `Chronicle: ${t.name}`,
@@ -211,5 +231,6 @@ export function registerTools() {
 }
 
 export function unregisterTools() {
-  for (const t of store.trackers()) ToolManager.unregisterFunctionTool(toolName(t));
+  for (const name of registeredNames) ToolManager.unregisterFunctionTool(name);
+  registeredNames.clear();
 }

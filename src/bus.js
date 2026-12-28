@@ -1,7 +1,7 @@
 /**
  * CHRONICLE — src/bus.js
  * -----------------------------------------------------------
- * A ten-line event bus so modules can react to state changes
+ * A tiny event bus so modules can react to state changes
  * without importing each other in circles.
  */
 const listeners = {};

@@ -30,9 +30,6 @@ export function codex() {
   return s.codex;
 }
 
-/** Persist codex flag changes made directly on the object. */
-export function persistCodex() { persist(); }
-
 /** Flags for the built-in World/People sections (send + auto). */
 export function meta() {
   const c = codex();

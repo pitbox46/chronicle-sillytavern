@@ -5,12 +5,23 @@
  * The LLM shouldn't have to remember everything — Chronicle does.
  *
  * This file only wires things together. Logic lives in /src:
- *   src/ctx.js      — ALL SillyTavern API access (only file that touches ST)
- *   src/schema.js   — tracker types & defaults
- *   src/store.js    — state: chat metadata + presets
- *   src/ui/panel.js — the panel
- *   src/ui/cards.js — per-type rendering & inline editing
- *   src/ui/dialog.js— add/edit dialog
+ *   src/ctx.js       — ALL SillyTavern API access (only file that touches ST)
+ *   src/schema.js    — tracker types & defaults
+ *   src/store.js     — state: chat metadata + presets
+ *   src/rules.js     — generic rule primitives (dice, periodic, aging…)
+ *   src/preset.js    — JSON preset definitions (load/export)
+ *   src/generate.js  — batch/per-field generation + rule enforcement
+ *   src/tools.js     — stealth tool registration (in-generation updates)
+ *   src/inject.js    — briefing injection into the prompt
+ *   src/briefing.js  — tracker/Codex briefing text
+ *   src/codex.js     — permanent world/people registry
+ *   src/bus.js       — event bus between UI modules
+ *   src/ui/panel.js  — the tracker panel
+ *   src/ui/cards.js  — per-type rendering & inline editing
+ *   src/ui/dialog.js — add/edit tracker dialog
+ *   src/ui/settingsTab.js — Extensions tab settings
+ *   src/ui/codexPanel.js — Codex panel
+ *   src/ui/briefingDialog.js — briefing preview dialog
  */
 
 import { onEvent } from "./src/ctx.js";
