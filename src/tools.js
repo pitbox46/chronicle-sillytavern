@@ -24,9 +24,13 @@ import { emit } from "./bus.js";
  *  the batch decision waits until the count stops changing). */
 let toolsUsed = false;
 let toolCount = 0;
-export function resetToolsUsed() { toolsUsed = false; toolCount = 0; }
+let invokedIds = new Set();
+export function resetToolsUsed() { toolsUsed = false; toolCount = 0; invokedIds.clear(); }
 export function toolsUsedThisTurn() { return toolsUsed; }
 export function toolCountThisTurn() { return toolCount; }
+/** Tracker ids invoked since the last reset — used to fill only
+ *  the trackers the model skipped, instead of re-running everything. */
+export function invokedTrackerIds() { return invokedIds; }
 
 /** Slug for a tracker name -> tool name. */
 export function toolName(t) {
@@ -94,6 +98,7 @@ export function applyToolCall(t, args = {}) {
   const columns = (t.config.columns ?? []).map(normCol);
   toolsUsed = true;
   toolCount++;
+  invokedIds.add(t.id);
 
   // Code-only: dice roll (World Sim Roll) — roll in code.
   if (r.dice) {

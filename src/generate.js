@@ -895,7 +895,9 @@ export async function updateCodexAuto(onProgress = () => {}) {
  * Update every tracker marked "AI can update", one micro-call
  * at a time. onProgress(label) narrates; returns when done.
  */
-export async function updateAll(onProgress = () => {}, autoOnly = false) {
+export async function updateAll(onProgress = () => {}, autoOnly = false, skipIds = null) {
+  // skipIds: tracker ids already updated by tool calls this turn —
+  // partial-fill only processes the trackers the model skipped.
   const order = store.state()?.updateOrder ?? [];
   const ordered = [...store.trackers()].sort((a, b) => {
     const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
@@ -907,6 +909,7 @@ export async function updateAll(onProgress = () => {}, autoOnly = false) {
   // Phase 1: code-only trackers (dice rolls, tableSelect, locked DC)
   // in updateOrder — e.g. World Sim Roll must roll before World Sim Event.
   for (const t of ordered) {
+    if (skipIds?.has(t.id)) continue;
     if (!t.aiCanUpdate || !isCodeOnly(t)) continue;
     if (autoOnly && t.autoUpdate === false) continue;
     await updateTracker(t, onProgress, autoOnly);
@@ -915,6 +918,7 @@ export async function updateAll(onProgress = () => {}, autoOnly = false) {
   // processed once instead of once per field.
   const requests = [];
   for (const t of ordered) {
+    if (skipIds?.has(t.id)) continue;
     if (!t.aiCanUpdate || isCodeOnly(t)) continue;
     if (autoOnly && t.autoUpdate === false) continue;
     requests.push(...buildRequests(t));
@@ -923,6 +927,7 @@ export async function updateAll(onProgress = () => {}, autoOnly = false) {
     const answers = await askBatch(requests, onProgress);
     const newRequests = [];
     for (const t of ordered) {
+      if (skipIds?.has(t.id)) continue;
       if (!t.aiCanUpdate || isCodeOnly(t)) continue;
       if (autoOnly && t.autoUpdate === false) continue;
       const { applied, newRequests: nr } = await applyBatch(t, answers, onProgress);
@@ -933,6 +938,7 @@ export async function updateAll(onProgress = () => {}, autoOnly = false) {
     if (newRequests.length) {
       const answers2 = await askBatch(newRequests, onProgress);
       for (const t of ordered) {
+        if (skipIds?.has(t.id)) continue;
         if (t.type !== "table") continue;
         const columns = (t.config.columns ?? []).map(normCol);
         const value = structuredClone(t.value ?? { rows: [] });

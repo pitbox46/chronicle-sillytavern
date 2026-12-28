@@ -32,8 +32,8 @@ import { mountCodexStrip, render as renderCodex } from "./src/ui/codexPanel.js";
 import { on, emit } from "./src/bus.js";
 import { updateAll } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
-import { markSeen } from "./src/store.js";
-import { registerTools, toolsUsedThisTurn, toolCountThisTurn, resetToolsUsed } from "./src/tools.js";
+import { markSeen, trackers } from "./src/store.js";
+import { registerTools, toolsUsedThisTurn, toolCountThisTurn, invokedTrackerIds, resetToolsUsed } from "./src/tools.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
@@ -78,6 +78,23 @@ import { registerTools, toolsUsedThisTurn, toolCountThisTurn, resetToolsUsed } f
     // decide after 9s as before; if a new generation starts
     // mid-poll, abandon this decision (the new generation owns
     // the flag now).
+    // Decide once quiescent: if every updatable tracker was invoked,
+    // nothing to do; if only some were, fill just the missing ones
+    // (partial-fill); if none ran, run the full batch.
+    const decide = () => {
+      const used = toolsUsedThisTurn();
+      const invoked = new Set(invokedTrackerIds());
+      const missing = trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id));
+      resetToolsUsed();
+      if (!used) {
+        console.log("[Chronicle] no tools invoked — running batch fallback");
+        emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
+        return;
+      }
+      if (!missing) return; // all trackers invoked — no batch needed
+      console.log(`[Chronicle] partial tool use — filling only missing trackers (${invoked.size} invoked)`);
+      emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true, invoked));
+    };
     const seq = generationSeq;
     let polls = 0, lastCount = -1, quietPolls = 0;
     const poll = () => {
@@ -85,19 +102,9 @@ import { registerTools, toolsUsedThisTurn, toolCountThisTurn, resetToolsUsed } f
       const count = toolCountThisTurn();
       if (count !== lastCount) { lastCount = count; quietPolls = 0; }
       else quietPolls++;
-      if (toolsUsedThisTurn() && quietPolls >= 5) { resetToolsUsed(); return; }
-      if (++polls >= 100) { // hard cap 30s: decide on whatever ran
-        if (!toolsUsedThisTurn()) {
-          console.log("[Chronicle] no tools invoked — running batch fallback");
-          emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
-        } else resetToolsUsed();
-        return;
-      }
-      if (polls >= 30 && !toolsUsedThisTurn()) {
-        console.log("[Chronicle] no tools invoked — running batch fallback");
-        emit("run-gen", () => updateAll((label) => emit("gen-progress", label), true));
-        return;
-      }
+      if (toolsUsedThisTurn() && quietPolls >= 5) { decide(); return; }
+      if (++polls >= 100) { decide(); return; } // hard cap 30s: decide on whatever ran
+      if (polls >= 30 && !toolsUsedThisTurn()) { decide(); return; }
       setTimeout(poll, 300);
     };
     poll();
