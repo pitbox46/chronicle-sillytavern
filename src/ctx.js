@@ -24,42 +24,15 @@ export function ctx() {
  *   Custom source, additional_parameters[source] otherwise).
  */
 /**
- * Run fn() with `id_slot: <idSlot>` injected into the request body for
- * this call only (custom_include_body for the Custom source,
- * additional_parameters[source].include_body otherwise), then restore.
- * llama.cpp pins the task to that slot (busy slot → task is deferred);
- * the main chat pins slot 0 via its provider's custom_include_body,
- * the agent pins slot 1 here. No reasoning_effort change.
+ * Run fn() with the agent's request body applied for this call only, then
+ * restore. The agent's body is either Chronicle's own custom_include_body
+ * (gen.agentUseOwnBody, replacing the connection profile's body) or the
+ * connection profile's body inherited as-is. Either way, Chronicle lines
+ * are appended: thinking_budget_tokens (llama.cpp) and id_slot (pin the
+ * agent to llama.cpp slot 1; busy slot → task is deferred). Main chat
+ * pins slot 0 via its provider's own custom_include_body.
  */
-export async function withSlot(fn, idSlot) {
-  const c = ctx();
-  const s = c.chatCompletionSettings ?? null;
-  if (!s || !Number.isFinite(idSlot)) return fn();
-  const source = s.chat_completion_source;
-  let prevCustom, prevAdditional, prevSourceEntry;
-  if (source === "custom") {
-    prevCustom = s.custom_include_body;
-    if (!String(prevCustom ?? "").includes("id_slot")) {
-      s.custom_include_body = prevCustom ? `${prevCustom}\nid_slot: ${idSlot}` : `id_slot: ${idSlot}`;
-    }
-  } else if (source) {
-    prevAdditional = s.additional_parameters;
-    prevSourceEntry = prevAdditional?.[source];
-    const entry = { ...(prevSourceEntry ?? {}) };
-    if (!String(entry.include_body ?? "").includes("id_slot")) {
-      entry.include_body = entry.include_body ? `${entry.include_body}\nid_slot: ${idSlot}` : `id_slot: ${idSlot}`;
-    }
-    s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
-  }
-  try {
-    return await fn();
-  } finally {
-    if (source === "custom") s.custom_include_body = prevCustom;
-    else if (source) s.additional_parameters = prevAdditional;
-  }
-}
-
-export async function withGenerationParams(fn) {
+export async function withAgentBody(fn, { idSlot } = {}) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;
   if (!s) return fn();
@@ -69,21 +42,34 @@ export async function withGenerationParams(fn) {
   const source = s.chat_completion_source;
   const prevEffort = s.reasoning_effort;
   let prevCustom, prevAdditional, prevSourceEntry;
-  if (budget > 0) {
-    if (source === "custom") {
-      prevCustom = s.custom_include_body;
-      const line = `thinking_budget_tokens: ${budget}`;
-      if (!String(prevCustom ?? "").includes("thinking_budget_tokens")) {
-        s.custom_include_body = prevCustom ? `${prevCustom}\n${line}` : line;
+  const lines = [];
+  if (budget > 0) lines.push(`thinking_budget_tokens: ${budget}`);
+  if (Number.isFinite(idSlot)) lines.push(`id_slot: ${idSlot}`);
+  let base = "";
+  if (source === "custom") {
+    prevCustom = s.custom_include_body;
+    base = gen.agentUseOwnBody ? String(gen.agentCustomIncludeBody ?? "") : String(prevCustom ?? "");
+  } else if (source) {
+    prevAdditional = s.additional_parameters;
+    prevSourceEntry = prevAdditional?.[source];
+    base = gen.agentUseOwnBody ? String(gen.agentCustomIncludeBody ?? "") : String(prevSourceEntry?.include_body ?? "");
+  }
+  if (source && (lines.length || gen.agentUseOwnBody)) {
+    let merged = base;
+    for (const line of lines) {
+      const key = line.split(":")[0];
+      if (key === "id_slot") {
+        // The agent's slot always wins over a connection-level id_slot.
+        merged = merged.split("\n").filter(l => !l.startsWith("id_slot:")).join("\n");
+        merged = merged ? `${merged}\n${line}` : line;
+      } else if (!merged.includes(key)) {
+        merged = merged ? `${merged}\n${line}` : line;
       }
-    } else if (source) {
-      prevAdditional = s.additional_parameters;
-      prevSourceEntry = prevAdditional?.[source];
+    }
+    if (source === "custom") s.custom_include_body = merged;
+    else {
       const entry = { ...(prevSourceEntry ?? {}) };
-      const line = `thinking_budget_tokens: ${budget}`;
-      if (!String(entry.include_body ?? "").includes("thinking_budget_tokens")) {
-        entry.include_body = entry.include_body ? `${entry.include_body}\n${line}` : line;
-      }
+      entry.include_body = merged;
       s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
     }
   }
@@ -92,10 +78,8 @@ export async function withGenerationParams(fn) {
     return await fn();
   } finally {
     s.reasoning_effort = prevEffort;
-    if (budget > 0) {
-      if (source === "custom") s.custom_include_body = prevCustom;
-      else if (source) s.additional_parameters = prevAdditional;
-    }
+    if (source === "custom") s.custom_include_body = prevCustom;
+    else if (source) s.additional_parameters = prevAdditional;
   }
 }
 
