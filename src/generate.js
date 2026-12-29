@@ -50,7 +50,6 @@ function genConfig() {
   return {
     systemPrompt: root.gen.systemPrompt || DEFAULT_GEN_PROMPT,
     useInstruct: root.gen.useInstruct ?? false,
-    thinkingBudget: root.gen.thinkingBudget ?? 0,   // 0 = unset
     reasoningEffort: root.gen.reasoningEffort || "auto",
   };
 }
@@ -106,18 +105,18 @@ export async function askValue(question, hint) {
     try {
       // No responseLength: the model decides how long to think/answer.
       // Chronicle's agent body (ctx.withAgentBody): own or inherited
-      // custom_include_body, plus thinking_budget_tokens and id_slot: 1.
+      // custom_include_body, defined in the body itself.
       raw = await withAgentBody(() => c.generateRaw({
         prompt,
         systemPrompt: cfg.useInstruct ? cfg.systemPrompt : "",
         instructOverride: !cfg.useInstruct,
         quietToLoud: false,
         responseLength: null,
-      }), { idSlot: 1 });
+      }));
     } catch (err) {
       // Older positional signature: (prompt, api, instructOverride, quietToLoud, systemPrompt, responseLength)
       raw = await withAgentBody(() => c.generateRaw(prompt, null, !cfg.useInstruct, false,
-        cfg.useInstruct ? cfg.systemPrompt : "", null), { idSlot: 1 });
+        cfg.useInstruct ? cfg.systemPrompt : "", null));
     }
     const cleaned = clean(String(raw ?? ""));
     console.debug(`[Chronicle] raw: ${JSON.stringify(String(raw ?? "").slice(0, 200))} -> cleaned: ${JSON.stringify(cleaned)}`);
@@ -679,9 +678,8 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
   try {
-    // Agent call: own/inherited custom_include_body, id_slot: 1
-    // (main chat pins slot 0 via its provider's custom_include_body).
-    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }), { idSlot: 1 });
+    // Agent call: own or inherited custom_include_body.
+    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }));
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
   }

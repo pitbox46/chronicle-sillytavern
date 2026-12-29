@@ -14,72 +14,39 @@ export function ctx() {
 }
 
 /**
- * Run fn() with Chronicle's generation params temporarily applied to
- * the chat-completion settings (exposed via getContext as
- * chatCompletionSettings), then restore. Only the Chronicle calls
- * see them — the user's main generation settings are untouched.
- * - reasoning_effort: ST's global field, read at request time.
- * - thinking_budget_tokens (llama.cpp): injected as an include_body
- *   YAML line for the current source (custom_include_body for the
- *   Custom source, additional_parameters[source] otherwise).
- */
-/**
  * Run fn() with the agent's request body applied for this call only, then
  * restore. The agent's body is either Chronicle's own custom_include_body
  * (gen.agentUseOwnBody, replacing the connection profile's body) or the
- * connection profile's body inherited as-is. Either way, Chronicle lines
- * are appended: thinking_budget_tokens (llama.cpp) and id_slot (pin the
- * agent to llama.cpp slot 1; busy slot → task is deferred). Main chat
- * pins slot 0 via its provider's own custom_include_body.
+ * connection profile's body inherited as-is — no API-specific lines are
+ * injected; anything provider-specific (id_slot, thinking_budget_tokens,
+ * …) is defined in the body itself. reasoning_effort is ST's global
+ * field, read at request time.
  */
-export async function withAgentBody(fn, { idSlot } = {}) {
+export async function withAgentBody(fn) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;
   if (!s) return fn();
   const gen = settingsRoot().gen ?? {};
-  const budget = Number(gen.thinkingBudget) || 0;
   const effort = gen.reasoningEffort || "auto";
   const source = s.chat_completion_source;
   const prevEffort = s.reasoning_effort;
-  let prevCustom, prevAdditional, prevSourceEntry;
-  const lines = [];
-  if (budget > 0) lines.push(`thinking_budget_tokens: ${budget}`);
-  if (Number.isFinite(idSlot)) lines.push(`id_slot: ${idSlot}`);
-  let base = "";
-  if (source === "custom") {
+  let prevCustom, prevAdditional;
+  if (gen.agentUseOwnBody && source === "custom") {
     prevCustom = s.custom_include_body;
-    base = gen.agentUseOwnBody ? String(gen.agentCustomIncludeBody ?? "") : String(prevCustom ?? "");
-  } else if (source) {
+    s.custom_include_body = String(gen.agentCustomIncludeBody ?? "");
+  } else if (gen.agentUseOwnBody && source) {
     prevAdditional = s.additional_parameters;
-    prevSourceEntry = prevAdditional?.[source];
-    base = gen.agentUseOwnBody ? String(gen.agentCustomIncludeBody ?? "") : String(prevSourceEntry?.include_body ?? "");
-  }
-  if (source && (lines.length || gen.agentUseOwnBody)) {
-    let merged = base;
-    for (const line of lines) {
-      const key = line.split(":")[0];
-      if (key === "id_slot") {
-        // The agent's slot always wins over a connection-level id_slot.
-        merged = merged.split("\n").filter(l => !l.startsWith("id_slot:")).join("\n");
-        merged = merged ? `${merged}\n${line}` : line;
-      } else if (!merged.includes(key)) {
-        merged = merged ? `${merged}\n${line}` : line;
-      }
-    }
-    if (source === "custom") s.custom_include_body = merged;
-    else {
-      const entry = { ...(prevSourceEntry ?? {}) };
-      entry.include_body = merged;
-      s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
-    }
+    const entry = { ...(prevAdditional?.[source] ?? {}) };
+    entry.include_body = String(gen.agentCustomIncludeBody ?? "");
+    s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
   }
   s.reasoning_effort = effort;
   try {
     return await fn();
   } finally {
     s.reasoning_effort = prevEffort;
-    if (source === "custom") s.custom_include_body = prevCustom;
-    else if (source) s.additional_parameters = prevAdditional;
+    if (gen.agentUseOwnBody && source === "custom") s.custom_include_body = prevCustom;
+    else if (gen.agentUseOwnBody && source) s.additional_parameters = prevAdditional;
   }
 }
 

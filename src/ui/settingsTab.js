@@ -18,7 +18,6 @@ export function genSettings() {
   root.gen ??= {};
   root.gen.contextMessages ??= 6;
   root.gen.autoUpdate ??= false;
-  root.gen.thinkingBudget ??= 0;        // 0 = unset (llama.cpp thinking_budget_tokens)
   root.gen.reasoningEffort ??= "auto"; // auto | low | high | max | none
   root.gen.agentUseOwnBody ??= false;  // false = inherit connection profile's custom_include_body
   root.gen.agentCustomIncludeBody ??= ""; // YAML, same shape as the connections tab's custom_include_body
@@ -95,10 +94,6 @@ export function mountSettingsTab() {
               <option value="none" ${cfg.gen.reasoningEffort === "none" ? "selected" : ""}>Off</option>
             </select>
           </label>
-          <label class="chr-settings-row">
-            <span>Thinking budget tokens <small>(llama.cpp thinking_budget_tokens; 0 = unset)</small></span>
-            <input type="number" id="chr-thinking-budget" class="text_pole" min="0" step="16" value="${cfg.gen.thinkingBudget ?? 0}">
-          </label>
           <label class="checkbox_label">
             <input type="checkbox" id="chr-agent-own-body" ${cfg.gen.agentUseOwnBody ? "checked" : ""}>
             <span>Agent uses its own custom_include_body <small>(off = inherit the connection profile's custom_include_body)</small></span>
@@ -155,10 +150,6 @@ export function mountSettingsTab() {
   });
   wrap.querySelector("#chr-reasoning-effort").addEventListener("change", (e) => {
     genSettings().gen.reasoningEffort = e.target.value;
-    saveSettings();
-  });
-  wrap.querySelector("#chr-thinking-budget").addEventListener("change", (e) => {
-    genSettings().gen.thinkingBudget = Math.max(0, parseInt(e.target.value, 10) || 0);
     saveSettings();
   });
   wrap.querySelector("#chr-agent-own-body").addEventListener("change", (e) => {
