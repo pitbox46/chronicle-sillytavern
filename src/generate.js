@@ -661,19 +661,25 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     const hint = t.config?.genHint ? ` ${t.config.genHint}` : "";
     return `${i + 1}. ${toolSlug(t.name)} (${t.name})${cur ? ` — current: ${cur}` : ""}${hint}`;
   }).join("\n");
+  // The prompt is framed as a System task (quietToLoud: false) so
+  // Generate does not append a character continuation header — the
+  // model must stop the story and only read the last message.
   const prompt =
+    `<<END OF THE STORY — DO NOT CONTINUE IT>>\n\n` +
+    `[Chronicle state update — a separate task, not a reply]\n` +
     `${castLine()}\n\n` +
-    `Do not write prose. Call every tool below exactly once, in this order, ` +
-    `with typed parameters (integers within their declared ranges). ` +
-    `The scene is in the chat above — use only what it shows. ` +
-    `Do not print tracker values in text; the tools store them.\n\n${lines}\n\n` +
+    `Read ONLY the last assistant message above. Do not invent events, actions, ` +
+    `dialogue, or new developments — derive tracker values only from what that ` +
+    `message shows. Do not write prose, and do not output any XML tags or ` +
+    `internal-state blocks. Call every tool below exactly once, in this order, ` +
+    `with typed parameters (integers within their declared ranges).\n\n${lines}\n\n` +
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
     `World Sim Roll and DnD DC are rolled/computed by code — call them without guessing values. ` +
     `Call all of them — a skipped tool leaves its tracker stale.`;
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
   try {
-    await ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: true, depth: 1 });
+    await ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 });
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
   }
