@@ -22,7 +22,7 @@ export function ctx() {
  * …) is defined in the body itself. reasoning_effort is ST's global
  * field, read at request time.
  */
-export async function withAgentBody(fn) {
+export async function withAgentBody(fn, { useOwnBody, bodyText } = {}) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;
   if (!s) return fn();
@@ -30,14 +30,16 @@ export async function withAgentBody(fn) {
   const effort = gen.reasoningEffort || "auto";
   const source = s.chat_completion_source;
   const prevEffort = s.reasoning_effort;
+  const own = useOwnBody ?? gen.agentUseOwnBody;
+  const text = bodyText ?? gen.agentCustomIncludeBody;
   let prevCustom, prevAdditional;
-  if (gen.agentUseOwnBody && source === "custom") {
+  if (own && source === "custom") {
     prevCustom = s.custom_include_body;
-    s.custom_include_body = String(gen.agentCustomIncludeBody ?? "");
-  } else if (gen.agentUseOwnBody && source) {
+    s.custom_include_body = String(text ?? "");
+  } else if (own && source) {
     prevAdditional = s.additional_parameters;
     const entry = { ...(prevAdditional?.[source] ?? {}) };
-    entry.include_body = String(gen.agentCustomIncludeBody ?? "");
+    entry.include_body = String(text ?? "");
     s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
   }
   s.reasoning_effort = effort;
@@ -45,8 +47,8 @@ export async function withAgentBody(fn) {
     return await fn();
   } finally {
     s.reasoning_effort = prevEffort;
-    if (gen.agentUseOwnBody && source === "custom") s.custom_include_body = prevCustom;
-    else if (gen.agentUseOwnBody && source) s.additional_parameters = prevAdditional;
+    if (own && source === "custom") s.custom_include_body = prevCustom;
+    else if (own && source) s.additional_parameters = prevAdditional;
   }
 }
 

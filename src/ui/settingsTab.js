@@ -21,6 +21,10 @@ export function genSettings() {
   root.gen.reasoningEffort ??= "auto"; // auto | low | high | max | none
   root.gen.agentUseOwnBody ??= false;  // false = inherit connection profile's custom_include_body
   root.gen.agentCustomIncludeBody ??= ""; // YAML, same shape as the connections tab's custom_include_body
+  root.gen.editorEnabled ??= false;      // editor agent: rewrite AI replies (LLMisms / banned words)
+  root.gen.editorUseOwnBody ??= false;  // false = inherit connection profile's custom_include_body
+  root.gen.editorCustomIncludeBody ??= ""; // YAML, separate from the tracker agent's body
+  root.gen.editorPrompt ??= "";         // "" = default editor prompt
   root.uiScale ??= 13;
   root.accentColor ??= "";   // "" = follow the SillyTavern theme
   return root;
@@ -102,6 +106,22 @@ export function mountSettingsTab() {
             <span>Agent custom_include_body <small>(YAML, same as the connections tab; applied to agent calls only — main chat keeps its own)</small></span>
             <textarea id="chr-agent-body" class="text_pole" rows="4" style="width:100%;" ${cfg.gen.agentUseOwnBody ? "" : "disabled"}>${cfg.gen.agentCustomIncludeBody ?? ""}</textarea>
           </label>
+          <label class="checkbox_label">
+            <input type="checkbox" id="chr-editor-enabled" ${cfg.gen.editorEnabled ? "checked" : ""}>
+            <span>Editor agent <small>(rewrites each AI reply — removes LLMisms and banned words — before tool calls)</small></span>
+          </label>
+          <label class="chr-settings-row" style="align-items:flex-start;flex-direction:column;">
+            <span>Editor prompt <small>(your own instructions for the editor agent; leave blank for the default)</small></span>
+            <textarea id="chr-editor-prompt" class="text_pole" rows="4" style="width:100%;"></textarea>
+          </label>
+          <label class="checkbox_label">
+            <input type="checkbox" id="chr-editor-own-body" ${cfg.gen.editorUseOwnBody ? "checked" : ""}>
+            <span>Editor uses its own custom_include_body <small>(off = inherit the connection profile's custom_include_body)</small></span>
+          </label>
+          <label class="chr-settings-row" style="align-items:flex-start;flex-direction:column;">
+            <span>Editor custom_include_body <small>(YAML, separate from the tracker agent's body; applied to editor calls only)</small></span>
+            <textarea id="chr-editor-body" class="text_pole" rows="4" style="width:100%;" ${cfg.gen.editorUseOwnBody ? "" : "disabled"}>${cfg.gen.editorCustomIncludeBody ?? ""}</textarea>
+          </label>
           <small>Open the panel from the wand menu next to the message box, or with the button below.</small>
           <div class="menu_button" id="chr-open-panel" style="margin-top:6px;">Open Chronicle panel</div>
           <div class="menu_button" id="chr-open-codex" style="margin-top:6px;">Open Codex panel</div>
@@ -159,6 +179,28 @@ export function mountSettingsTab() {
   });
   wrap.querySelector("#chr-agent-body").addEventListener("change", (e) => {
     genSettings().gen.agentCustomIncludeBody = e.target.value;
+    saveSettings();
+  });
+  // Editor agent
+  import("../generate.js").then(({ DEFAULT_EDITOR_PROMPT }) => {
+    const ta = wrap.querySelector("#chr-editor-prompt");
+    ta.value = cfg.gen.editorPrompt || DEFAULT_EDITOR_PROMPT;
+    ta.addEventListener("change", () => {
+      genSettings().gen.editorPrompt = ta.value.trim();
+      saveSettings();
+    });
+  });
+  wrap.querySelector("#chr-editor-enabled").addEventListener("change", (e) => {
+    genSettings().gen.editorEnabled = e.target.checked;
+    saveSettings();
+  });
+  wrap.querySelector("#chr-editor-own-body").addEventListener("change", (e) => {
+    genSettings().gen.editorUseOwnBody = e.target.checked;
+    saveSettings();
+    wrap.querySelector("#chr-editor-body").disabled = !e.target.checked;
+  });
+  wrap.querySelector("#chr-editor-body").addEventListener("change", (e) => {
+    genSettings().gen.editorCustomIncludeBody = e.target.value;
     saveSettings();
   });
   wrap.querySelector("#chr-scale").addEventListener("change", (e) => {

@@ -44,6 +44,13 @@ export const DEFAULT_GEN_PROMPT =
   "If something is not directly stated, infer the most plausible value from the scene. " +
   "Never answer with unknown, none, or an empty reply.";
 
+export const DEFAULT_EDITOR_PROMPT =
+  "You are an editor. Rewrite the message below so it reads naturally: remove " +
+  "LLMisms (crutch phrases, overly formal hedging, repetitive constructions) and " +
+  "banned words/phrases, replacing them with natural equivalents. Keep the scene, " +
+  "dialogue, actions, and meaning exactly — change only wording and style. " +
+  "Output ONLY the rewritten message, nothing else.";
+
 function genConfig() {
   const root = settingsRoot();
   root.gen ??= {};
@@ -643,6 +650,41 @@ function currentSummary(t) {
  * autoOnly: skip trackers with autoUpdate off. skipIds: already
  * invoked this turn (partial-fill).
  */
+/**
+ * Editor agent: rewrite the last assistant message to remove LLMisms and
+ * banned words, using its own custom_include_body (gen.editor*) when
+ * enabled. Runs after the reply, before the tool batch. generateRaw
+ * never adds a chat message; the edited text replaces the last message
+ * in place.
+ */
+export async function editMessage(onProgress = () => {}) {
+  const gen = settingsRoot().gen ?? {};
+  if (!gen.editorEnabled) return;
+  const chat = ctx().chat ?? [];
+  const last = chat[chat.length - 1];
+  if (!last || last.is_user || last.is_system || !String(last.mes ?? "").trim()) return;
+  onProgress("editor · cleaning reply");
+  const prompt = `${gen.editorPrompt || DEFAULT_EDITOR_PROMPT}\n\n---\n${last.mes}`;
+  let raw;
+  try {
+    raw = await withAgentBody(() => ctx().generateRaw({
+      prompt,
+      systemPrompt: "",
+      instructOverride: false,
+      quietToLoud: false,
+      responseLength: null,
+    }), { useOwnBody: gen.editorUseOwnBody, bodyText: gen.editorCustomIncludeBody });
+  } catch (err) {
+    console.error("[Chronicle] editor failed:", err);
+    return;
+  }
+  const edited = clean(String(raw ?? ""));
+  if (!edited || edited === last.mes) return;
+  last.mes = edited;
+  ctx().updateMessageBlock?.(chat.length - 1, last);
+  await ctx().saveChat?.();
+}
+
 export async function runToolBatch(onProgress = () => {}, autoOnly = false, skipIds = null) {
   const order = store.state()?.updateOrder ?? [];
   const ordered = [...store.trackers()].sort((a, b) => {
@@ -677,11 +719,20 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     `Call all of them — a skipped tool leaves its tracker stale.`;
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
+  // The batch must stay "normal" so ST runs its tool calls; the
+  // generated message is then removed so the agent never shows up
+  // in the main chat (quiet would skip tool execution).
+  const beforeLen = (ctx().chat ?? []).length;
   try {
     // Agent call: own or inherited custom_include_body.
     await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }));
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
+  }
+  const chat = ctx().chat ?? [];
+  if (chat.length > beforeLen && chat[chat.length - 1]?.is_user === false) {
+    await ctx().deleteLastMessage?.();
+    await ctx().saveChat?.();
   }
   // Codex joins the auto pass only through its own opt-in flags.
   if (autoOnly) await updateCodexAuto(onProgress);

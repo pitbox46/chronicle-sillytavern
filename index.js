@@ -30,7 +30,7 @@ import { refreshInjection } from "./src/inject.js";
 import { mountSettingsTab } from "./src/ui/settingsTab.js";
 import { mountCodexStrip, render as renderCodex } from "./src/ui/codexPanel.js";
 import { on, emit } from "./src/bus.js";
-import { runToolBatch } from "./src/generate.js";
+import { runToolBatch, editMessage } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
 import { markSeen, trackers } from "./src/store.js";
 import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js";
@@ -84,10 +84,16 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
     // invoked this turn (partial-fill).
     const invoked = new Set(invokedTrackerIds());
     resetToolsUsed();
-    if (!trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id))) return; // all invoked
-    batchPending = true;
-    console.log(`[Chronicle] running tool batch (${invoked.size} already invoked)`);
-    emit("run-gen", () => runToolBatch((label) => emit("gen-progress", label), true, invoked));
+    // Editor always runs (when enabled); the tool batch only when
+    // some tracker still needs invoking.
+    const needBatch = trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id));
+    console.log(`[Chronicle] running editor${needBatch ? " + tool batch" : ""} (${invoked.size} already invoked)`);
+    emit("run-gen", async () => {
+      await editMessage((label) => emit("gen-progress", label));
+      if (!needBatch) return; // all invoked
+      batchPending = true;
+      await runToolBatch((label) => emit("gen-progress", label), true, invoked);
+    });
   });
 
   console.log("[Chronicle] ready.");
