@@ -19,6 +19,9 @@ export function genSettings() {
   root.gen.contextMessages ??= 6;
   root.gen.autoUpdate ??= false;
   root.gen.reasoningEffort ??= "auto"; // auto | low | high | max | none
+  root.gen.mainThinkingBudget ??= 512;   // main reply: thinking_budget_tokens cap (0 = no cap)
+  root.gen.editorThinkingBudget ??= 256; // editor agent: thinking_budget_tokens cap (0 = no cap)
+  root.gen.trackerThinkingBudget ??= 1024; // tracker agent: thinking_budget_tokens cap (0 = no cap)
   root.gen.agentUseOwnBody ??= false;  // false = inherit connection profile's custom_include_body
   root.gen.agentCustomIncludeBody ??= ""; // YAML, same shape as the connections tab's custom_include_body
   root.gen.editorEnabled ??= false;      // editor agent: rewrite AI replies (LLMisms / banned words)
@@ -87,6 +90,14 @@ export function mountSettingsTab() {
           <label class="checkbox_label">
             <input type="checkbox" id="chr-use-instruct">
             <span>Wrap tracker calls in the active Instruct template <small>(try if a model answers poorly in plain mode)</small></span>
+          </label>
+          <label class="chr-settings-row">
+            <span>Thinking budgets <small>(thinking_budget_tokens caps; 0 = no cap — main reply is capped before agents run)</small></span>
+            <span style="display:flex;gap:6px;">
+              <input type="number" id="chr-main-budget" class="text_pole" min="0" step="16" title="Main reply" value="${cfg.gen.mainThinkingBudget ?? 512}">
+              <input type="number" id="chr-editor-budget" class="text_pole" min="0" step="16" title="Editor" value="${cfg.gen.editorThinkingBudget ?? 256}">
+              <input type="number" id="chr-tracker-budget" class="text_pole" min="0" step="16" title="Tracker" value="${cfg.gen.trackerThinkingBudget ?? 1024}">
+            </span>
           </label>
           <label class="chr-settings-row">
             <span>Reasoning effort for tracker calls <small>(applies to Chronicle calls only)</small></span>
@@ -172,6 +183,12 @@ export function mountSettingsTab() {
     genSettings().gen.reasoningEffort = e.target.value;
     saveSettings();
   });
+  for (const [id, key] of [["chr-main-budget", "mainThinkingBudget"], ["chr-editor-budget", "editorThinkingBudget"], ["chr-tracker-budget", "trackerThinkingBudget"]]) {
+    wrap.querySelector(`#${id}`).addEventListener("change", (e) => {
+      genSettings().gen[key] = Math.max(0, parseInt(e.target.value, 10) || 0);
+      saveSettings();
+    });
+  }
   wrap.querySelector("#chr-agent-own-body").addEventListener("change", (e) => {
     genSettings().gen.agentUseOwnBody = e.target.checked;
     saveSettings();

@@ -58,6 +58,7 @@ function genConfig() {
     systemPrompt: root.gen.systemPrompt || DEFAULT_GEN_PROMPT,
     useInstruct: root.gen.useInstruct ?? false,
     reasoningEffort: root.gen.reasoningEffort || "auto",
+    trackerThinkingBudget: root.gen.trackerThinkingBudget ?? 1024, // 0 = no cap
   };
 }
 
@@ -673,7 +674,7 @@ export async function editMessage(onProgress = () => {}) {
       instructOverride: false,
       quietToLoud: false,
       responseLength: null,
-    }), { useOwnBody: gen.editorUseOwnBody, bodyText: gen.editorCustomIncludeBody });
+    }), { useOwnBody: gen.editorUseOwnBody, bodyText: gen.editorCustomIncludeBody, thinkingBudget: gen.editorThinkingBudget });
   } catch (err) {
     console.error("[Chronicle] editor failed:", err);
     return;
@@ -724,8 +725,9 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   // in the main chat (quiet would skip tool execution).
   const beforeLen = (ctx().chat ?? []).length;
   try {
-    // Agent call: own or inherited custom_include_body.
-    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }));
+    // Agent call: own or inherited custom_include_body, tracker thinking budget.
+    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }),
+      { thinkingBudget: settingsRoot().gen?.trackerThinkingBudget ?? 1024 });
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
   }

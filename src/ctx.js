@@ -22,7 +22,7 @@ export function ctx() {
  * …) is defined in the body itself. reasoning_effort is ST's global
  * field, read at request time.
  */
-export async function withAgentBody(fn, { useOwnBody, bodyText } = {}) {
+export async function withAgentBody(fn, { useOwnBody, bodyText, thinkingBudget } = {}) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;
   if (!s) return fn();
@@ -32,23 +32,37 @@ export async function withAgentBody(fn, { useOwnBody, bodyText } = {}) {
   const prevEffort = s.reasoning_effort;
   const own = useOwnBody ?? gen.agentUseOwnBody;
   const text = bodyText ?? gen.agentCustomIncludeBody;
+  const budget = Number(thinkingBudget ?? gen.trackerThinkingBudget) || 0;
   let prevCustom, prevAdditional;
-  if (own && source === "custom") {
+  let base = "";
+  if (source === "custom") {
     prevCustom = s.custom_include_body;
-    s.custom_include_body = String(text ?? "");
-  } else if (own && source) {
+    base = own ? String(text ?? "") : String(prevCustom ?? "");
+  } else if (source) {
     prevAdditional = s.additional_parameters;
-    const entry = { ...(prevAdditional?.[source] ?? {}) };
-    entry.include_body = String(text ?? "");
-    s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
+    base = own ? String(text ?? "") : String(prevAdditional?.[source]?.include_body ?? "");
+  }
+  if (source && (own || budget > 0)) {
+    let merged = base;
+    if (budget > 0) {
+      // The budget always wins over a body-level thinking_budget_tokens.
+      merged = merged.split("\n").filter(l => !l.startsWith("thinking_budget_tokens:")).join("\n");
+      merged = merged ? `${merged}\nthinking_budget_tokens: ${budget}` : `thinking_budget_tokens: ${budget}`;
+    }
+    if (source === "custom") s.custom_include_body = merged;
+    else {
+      const entry = { ...(prevAdditional?.[source] ?? {}) };
+      entry.include_body = merged;
+      s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
+    }
   }
   s.reasoning_effort = effort;
   try {
     return await fn();
   } finally {
     s.reasoning_effort = prevEffort;
-    if (own && source === "custom") s.custom_include_body = prevCustom;
-    else if (own && source) s.additional_parameters = prevAdditional;
+    if (source === "custom") s.custom_include_body = prevCustom;
+    else if (source) s.additional_parameters = prevAdditional;
   }
 }
 
