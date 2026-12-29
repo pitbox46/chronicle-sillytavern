@@ -23,6 +23,42 @@ export function ctx() {
  *   YAML line for the current source (custom_include_body for the
  *   Custom source, additional_parameters[source] otherwise).
  */
+/**
+ * Run fn() with `id_slot: <idSlot>` injected into the request body for
+ * this call only (custom_include_body for the Custom source,
+ * additional_parameters[source].include_body otherwise), then restore.
+ * llama.cpp pins the task to that slot (busy slot → task is deferred);
+ * the main chat pins slot 0 via its provider's custom_include_body,
+ * the agent pins slot 1 here. No reasoning_effort change.
+ */
+export async function withSlot(fn, idSlot) {
+  const c = ctx();
+  const s = c.chatCompletionSettings ?? null;
+  if (!s || !Number.isFinite(idSlot)) return fn();
+  const source = s.chat_completion_source;
+  let prevCustom, prevAdditional, prevSourceEntry;
+  if (source === "custom") {
+    prevCustom = s.custom_include_body;
+    if (!String(prevCustom ?? "").includes("id_slot")) {
+      s.custom_include_body = prevCustom ? `${prevCustom}\nid_slot: ${idSlot}` : `id_slot: ${idSlot}`;
+    }
+  } else if (source) {
+    prevAdditional = s.additional_parameters;
+    prevSourceEntry = prevAdditional?.[source];
+    const entry = { ...(prevSourceEntry ?? {}) };
+    if (!String(entry.include_body ?? "").includes("id_slot")) {
+      entry.include_body = entry.include_body ? `${entry.include_body}\nid_slot: ${idSlot}` : `id_slot: ${idSlot}`;
+    }
+    s.additional_parameters = { ...(prevAdditional ?? {}), [source]: entry };
+  }
+  try {
+    return await fn();
+  } finally {
+    if (source === "custom") s.custom_include_body = prevCustom;
+    else if (source) s.additional_parameters = prevAdditional;
+  }
+}
+
 export async function withGenerationParams(fn) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;

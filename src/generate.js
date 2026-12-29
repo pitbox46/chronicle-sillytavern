@@ -9,7 +9,7 @@
  * and clamps them.
  */
 
-import { ctx, settingsRoot, withGenerationParams } from "./ctx.js";
+import { ctx, settingsRoot, withGenerationParams, withSlot } from "./ctx.js";
 import { normCol } from "./schema.js";
 import * as cx from "./codex.js";
 import * as store from "./store.js";
@@ -679,7 +679,9 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
   try {
-    await ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 });
+    // Agent call: pin llama.cpp slot 1 (main chat pins slot 0 via its
+    // provider's custom_include_body). Busy slot → task is deferred.
+    await withSlot(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }), 1);
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
   }
