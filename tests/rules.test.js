@@ -3,7 +3,7 @@ import assert from "node:assert";
 import {
   clamp, clampInt, rollDice, rollDiceMany, dcBand, diceOutcome,
   scoreModifier, applyPeriodic, applyDelta, ageBullets, capList,
-  selectTable, eventFromTable,
+  selectTable, eventFromTable, advanceClock, advanceDate,
 } from "../src/rules.js";
 
 describe("clamps and dice", () => {
@@ -35,6 +35,15 @@ describe("DC bands and outcomes", () => {
     assert.equal(diceOutcome(10, 3).tier, "Success"); // delta +7
     assert.equal(diceOutcome(10, 10).tier, "Success"); // equal to DC
     assert.equal(diceOutcome(19, 20).tier, "Failure"); // below DC despite high roll
+  });
+  it("clock and date advance forward only", () => {
+    assert.equal(advanceClock("04:20 PM", 40), "05:00 PM");
+    assert.equal(advanceClock("11:50 PM", 20), "12:10 AM");
+    assert.equal(advanceClock("04:20 PM", -10), "04:20 PM"); // no backwards
+    assert.equal(advanceClock("not a time", 10), "not a time");
+    assert.equal(advanceDate("2026-01-01", 2), "2026-01-03");
+    assert.equal(advanceDate("2026-12-31", 1), "2027-01-01");
+    assert.equal(advanceDate("2026-01-01", -5), "2026-01-01"); // no backwards
   });
   it("scoreModifier tiers", () => {
     const tiers = [{ min: 15, mod: 4 }, { min: 8, mod: 2 }, { min: 4, mod: 1 },

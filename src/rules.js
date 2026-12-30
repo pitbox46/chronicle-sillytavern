@@ -52,6 +52,38 @@ export function diceOutcome(roll, dc, mods = 0, sides = 20) {
   return delta >= 0 ? { tier: "Success", delta } : { tier: "Failure", delta };
 }
 
+/** Parse a 12-hour clock ("04:20 PM") to minutes since midnight, or null. */
+export function parseClock(value) {
+  const m = String(value ?? "").trim().match(/^(\d{1,2}):(\d{2})\s*(AM|PM)$/i);
+  if (!m) return null;
+  let h = Number(m[1]) % 12;
+  if (/pm/i.test(m[3])) h += 12;
+  return h * 60 + Number(m[2]);
+}
+
+/** Format minutes since midnight back to 12-hour clock. */
+export function formatClock(minutes) {
+  const m = ((minutes % 1440) + 1440) % 1440;
+  const h24 = Math.floor(m / 60);
+  const h = h24 % 12 || 12;
+  return `${String(h).padStart(2, "0")}:${String(m % 60).padStart(2, "0")} ${h24 < 12 ? "AM" : "PM"}`;
+}
+
+/** Advance a clock string by elapsed minutes (forward only). */
+export function advanceClock(value, minutes) {
+  const base = parseClock(value);
+  if (base === null || !Number.isFinite(Number(minutes))) return value;
+  return formatClock(base + Math.max(0, Number(minutes)));
+}
+
+/** Advance a date string by whole days (forward only), returning ISO YYYY-MM-DD. */
+export function advanceDate(value, days) {
+  const base = Date.parse(String(value ?? "").trim());
+  if (!Number.isFinite(base) || !Number.isFinite(Number(days))) return value;
+  const d = new Date(base + Math.max(0, Number(days)) * 86400000);
+  return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
+}
+
 /** Modifier from a bounded score (e.g. Bond -> DC mod). */
 export function scoreModifier(value, tiers) {
   for (const t of tiers) {

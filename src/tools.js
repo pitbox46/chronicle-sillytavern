@@ -15,8 +15,8 @@
 import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
-import { clampInt, rollDice, selectTable, eventFromTable, diceOutcome } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, sceneCounts } from "./generate.js";
+import { clampInt, advanceClock, advanceDate } from "./rules.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
 import { emit } from "./bus.js";
 
 /** Whether any Chronicle tool was invoked since the last reset,
@@ -56,12 +56,24 @@ function columnParam(col) {
  */
 export function buildParameters(t) {
   const r = t.config?.rules ?? {};
-  if (r.diceOutcome) {
-    const sides = r.diceOutcome.sides ?? 20;
+  // Clock/date: initial value once, then only elapsed minutes / days.
+  if (r.clock) {
+    if (!String(t.value ?? "").trim()) return { type: "object", properties: {
+      value: { type: "string", description: `Initial ${t.name} (12-hour clock)` } }, required: ["value"] };
     return { type: "object", properties: {
-      roll: { type: "integer", minimum: 1, maximum: sides, description: `Roll against the locked ${r.diceOutcome.dcFrom ?? "DC"}` },
-      mods: { type: "integer", description: "Modifiers applied to the roll" },
-    }, required: ["roll"] };
+      elapsedMinutes: { type: "integer", minimum: 0, description: "Minutes elapsed since the current time (forward only)" } }, required: ["elapsedMinutes"] };
+  }
+  if (r.date) {
+    if (!String(t.value ?? "").trim()) return { type: "object", properties: {
+      value: { type: "string", description: `Initial ${t.name}` } }, required: ["value"] };
+    return { type: "object", properties: {
+      days: { type: "integer", minimum: 0, description: "Days elapsed since the current date (forward only)" } }, required: ["days"] };
+  }
+  // Delta trackers (rules.delta): the model reports a change, code applies it.
+  if (r.delta) {
+    const delta = { type: "integer", description: `Change to ${t.name} (${r.delta.forwardOnly ? "forward only" : "forward or backward"})` };
+    if (r.delta.forwardOnly) delta.minimum = 0;
+    return { type: "object", properties: { delta }, required: ["delta"] };
   }
   switch (t.type) {
     case "text": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name}` } }, required: ["value"] };
@@ -100,35 +112,26 @@ export function applyToolCall(t, args = {}) {
   toolCount++;
   invokedIds.add(t.id);
 
-  // Code-only: dice roll (World Sim Roll) — roll in code.
-  if (r.dice) {
-    const sides = r.dice.sides ?? 20;
-    const roll = rollDice(sides);
-    store.setValue(t.id, clampInt(roll, t.config.min ?? 1, t.config.max ?? sides));
-    // Atomic follow-through: a tableSelect tracker that rolls from this
-    // tracker picks its event now, in updateOrder sequence.
-    const ev = store.trackers().find((x) => x.config?.rules?.tableSelect?.rollFrom === t.name);
-    if (ev) applyToolCall(ev, { roll });
+  // Clock: initial value once, then forward-only elapsed minutes.
+  if (r.clock) {
+    if (!String(t.value ?? "").trim()) {
+      if (typeof args.value === "string" && args.value.trim()) store.setValue(t.id, args.value.trim());
+      return true;
+    }
+    if (Number.isFinite(Number(args.elapsedMinutes))) {
+      store.setValue(t.id, advanceClock(t.value, Math.max(0, Number(args.elapsedMinutes))));
+    }
     return true;
   }
-  // Code-only: tableSelect (World Sim Event) — pick from roll + off-screen count.
-  if (r.tableSelect) {
-    const rollTracker = store.trackers().find((x) => x.name === r.tableSelect.rollFrom);
-    const roll = Number(args.roll) || Number(rollTracker?.value) || 0;
-    const { named, offScreen } = sceneCounts();
-    const table = selectTable(named, offScreen, r.tableSelect.tables);
-    store.setValue(t.id, eventFromTable(table, roll));
-    return true;
-  }
-  // Code-only: diceOutcome — compute from a roll + the locked DC
-  // named by rules.diceOutcome.dcFrom (generic, not tracker-name based).
-  if (r.diceOutcome) {
-    const dcT = store.trackers().find((x) => x.name === r.diceOutcome.dcFrom);
-    const dc = Number(dcT?.value) || 0;
-    const roll = Number(args.roll);
-    if (!roll || !dc) return false;
-    const o = diceOutcome(roll, dc, Number(args.mods) || 0, r.diceOutcome.sides ?? 20);
-    store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
+  // Date: initial value once, then forward-only days.
+  if (r.date) {
+    if (!String(t.value ?? "").trim()) {
+      if (typeof args.value === "string" && args.value.trim()) store.setValue(t.id, args.value.trim());
+      return true;
+    }
+    if (Number.isFinite(Number(args.days))) {
+      store.setValue(t.id, advanceDate(t.value, Math.max(0, Number(args.days))));
+    }
     return true;
   }
 
@@ -143,15 +146,30 @@ export function applyToolCall(t, args = {}) {
     }
     case "number": {
       if (r.locked && Number(t.value) > 0) return false; // locked: keep once set
+      if (r.delta && Number.isFinite(Number(args.delta))) {
+        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? -Infinity, t.config.max ?? Infinity));
+        return true;
+      }
       if (Number.isFinite(Number(args.value))) store.setValue(t.id, clampInt(Number(args.value), t.config.min ?? -Infinity, t.config.max ?? Infinity));
       return true;
     }
     case "percent": {
+      if (r.delta && Number.isFinite(Number(args.delta))) {
+        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? 0, t.config.max ?? 100));
+        return true;
+      }
       if (Number.isFinite(Number(args.value))) store.setValue(t.id, clampInt(Number(args.value), t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
     case "progress": {
       const cur = t.value ?? { current: 0, max: 100 };
+      if (r.delta && Number.isFinite(Number(args.delta))) {
+        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+        store.setValue(t.id, { ...cur, current: clampInt((cur.current || 0) + d, 0, cur.max || t.config.max || 100) });
+        return true;
+      }
       if (Number.isFinite(Number(args.value))) store.setValue(t.id, { ...cur, current: clampInt(Number(args.value), 0, cur.max || t.config.max || 100) });
       return true;
     }
@@ -225,6 +243,10 @@ export function registerTools() {
   console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
+    // Code-only trackers (dice rolls, tableSelect, diceOutcome) are
+    // resolved by code in generate.js — no tool for the model to call.
+    const r = t.config?.rules ?? {};
+    if (r.dice || r.tableSelect || r.diceOutcome) continue;
     registeredNames.add(toolName(t));
     ToolManager.registerFunctionTool({
       name: toolName(t),

@@ -71,9 +71,10 @@ export function createTracker(name, type, config = {}, visible = true) {
 export function defaultTrackers() {
   const t = [];
   t.push(createTracker("Location", "text"));
-  t.push(createTracker("Date", "text"));
+  t.push(createTracker("Date", "text", { rules: { date: true } }));
   t.push(createTracker("Time", "text", {
     genHint: "Answer in 12-hour clock format (e.g. 04:20 PM).",
+    rules: { clock: true },
   }));
   t.push(createTracker("Weather", "text"));
   t.push(createTracker("Temperature", "text"));

@@ -15,8 +15,47 @@ import * as cx from "./codex.js";
 import * as store from "./store.js";
 import {
   clampInt, rollDice, applyPeriodic, ageBullets, capList,
-  selectTable, eventFromTable,
+  selectTable, eventFromTable, diceOutcome, advanceClock, advanceDate,
 } from "./rules.js";
+
+/** Code-only resolution: dice rolls, World Sim Event (tableSelect),
+ *  and DnD Outcome — no tools, the model never rolls or decides these.
+ *  Runs in updateOrder; a tableSelect tracker picks from its rollFrom
+ *  dice tracker rolled here. */
+export function resolveCodeOnly(onProgress = () => {}) {
+  const order = store.state()?.updateOrder ?? [];
+  const ordered = [...store.trackers()].sort((a, b) => {
+    const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
+    if (ia === -1 && ib === -1) return 0;
+    if (ia === -1) return 1;
+    if (ib === -1) return -1;
+    return ia - ib;
+  });
+  const rolls = new Map();
+  for (const t of ordered) {
+    const r = t.config?.rules ?? {};
+    if (r.dice) {
+      const sides = r.dice.sides ?? 20;
+      const roll = rollDice(sides);
+      rolls.set(t.name, roll);
+      store.setValue(t.id, clampInt(roll, t.config.min ?? 1, t.config.max ?? sides));
+    } else if (r.tableSelect) {
+      const roll = rolls.get(r.tableSelect.rollFrom) ?? (Number(
+        store.trackers().find((x) => x.name === r.tableSelect.rollFrom)?.value) || 0);
+      if (!roll) continue;
+      const { named, offScreen } = sceneCounts();
+      const table = selectTable(named, offScreen, r.tableSelect.tables);
+      store.setValue(t.id, eventFromTable(table, roll));
+    } else if (r.diceOutcome) {
+      const dc = Number(store.trackers().find((x) => x.name === r.diceOutcome.dcFrom)?.value) || 0;
+      if (!dc) continue;
+      const sides = r.diceOutcome.sides ?? 20;
+      const roll = rollDice(sides);
+      const o = diceOutcome(roll, dc, 0, sides);
+      store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
+    }
+  }
+}
 
 /** The player's name (persona), so presence discovery can exclude them. */
 function playerName() {
@@ -343,9 +382,47 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
 
   switch (t.type) {
     case "text": {
-      // diceOutcome (e.g. DnD Outcome): code computes it from a roll + the
-      // locked DC via the tool — the batch path has no roll, so skip.
-      if (t.config?.rules?.diceOutcome) return false;
+      // Clock/date: initial value once, then only elapsed minutes / days.
+      if (t.config?.rules?.clock) {
+        onProgress(name);
+        if (!String(t.value ?? "").trim()) {
+          const v = await askValue(
+            `Set the initial ${name} for this story.`,
+            trackerHint(t, `Reply with ONLY the initial ${name} in 12-hour clock format (e.g. 04:20 PM), no explanation.`));
+          if (v) store.setValue(t.id, firstLine(v));
+          return !!v;
+        }
+        const v = await askValue(
+          `Current ${name}: ${t.value}\nHow much time has passed since ${t.value} in the recent scene?`,
+          trackerHint(t, `Reply with a single number only — minutes elapsed (0 or more), no explanation.`));
+        if (Number.isFinite(Number(v))) store.setValue(t.id, advanceClock(t.value, Math.max(0, Number(v))));
+        return Number.isFinite(Number(v));
+      }
+      if (t.config?.rules?.date) {
+        onProgress(name);
+        if (!String(t.value ?? "").trim()) {
+          const v = await askValue(
+            `Set the initial ${name} for this story.`,
+            trackerHint(t, `Reply with ONLY the initial ${name}, no explanation.`));
+          if (v) store.setValue(t.id, firstLine(v));
+          return !!v;
+        }
+        const v = await askValue(
+          `Current ${name}: ${t.value}\nHow many days have passed since ${t.value} in the recent scene?`,
+          trackerHint(t, `Reply with a single number only — days elapsed (0 or more), no explanation.`));
+        if (Number.isFinite(Number(v))) store.setValue(t.id, advanceDate(t.value, Math.max(0, Number(v))));
+        return Number.isFinite(Number(v));
+      }
+      // diceOutcome (e.g. DnD Outcome): code rolls against the locked DC.
+      if (t.config?.rules?.diceOutcome) {
+        const dc = Number(store.trackers().find((x) => x.name === t.config.rules.diceOutcome.dcFrom)?.value) || 0;
+        if (!dc) return false;
+        const sides = t.config.rules.diceOutcome.sides ?? 20;
+        const roll = rollDice(sides);
+        const o = diceOutcome(roll, dc, 0, sides);
+        store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
+        return true;
+      }
       // tableSelect: code picks the event from the roll + off-screen count.
       if (t.config?.rules?.tableSelect) {
         onProgress(name);
@@ -383,6 +460,15 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       }
       // Locked trackers (e.g. DC) keep their value until the task ends.
       if (t.config?.rules?.locked && t.value != null && t.value !== "") return false;
+      if (t.config?.rules?.delta) {
+        const v = await askValue(
+          `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nHow much has "${name}" changed in the recent scene?`,
+          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+        if (!Number.isFinite(Number(v))) return false;
+        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? -Infinity, t.config.max ?? Infinity));
+        return true;
+      }
       const v = await askValue(
         `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
         trackerHint(t,`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`));
@@ -393,6 +479,15 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
     }
     case "percent": {
       onProgress(name);
+      if (t.config?.rules?.delta) {
+        const v = await askValue(
+          `Current "${name}": ${t.value}%\nHow much has "${name}" changed in the recent scene?`,
+          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+        if (!Number.isFinite(Number(v))) return false;
+        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? 0, t.config.max ?? 100));
+        return true;
+      }
       const v = await askValue(
         `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
         trackerHint(t,`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`));
@@ -402,6 +497,15 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
     case "progress": {
       onProgress(name);
       const cur = t.value ?? { current: 0, max: 100 };
+      if (t.config?.rules?.delta) {
+        const v = await askValue(
+          `Current "${name}": ${cur.current} out of ${cur.max}\nHow much has "${name}" changed in the recent scene?`,
+          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+        if (!Number.isFinite(Number(v))) return false;
+        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+        store.setValue(t.id, { ...cur, current: clampInt((cur.current || 0) + d, 0, cur.max || 100) });
+        return true;
+      }
       const v = await askValue(
         `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
         trackerHint(t,`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`));
@@ -720,9 +824,12 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     if (ib === -1) return -1;
     return ia - ib;
   });
-  const todo = ordered.filter((t) =>
-    t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id));
-  if (!todo.length) return;
+  const todo = ordered.filter((t) => {
+    const r = t.config?.rules ?? {};
+    return t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id)
+      && !(r.dice || r.tableSelect || r.diceOutcome); // code-only: no tool
+  });
+  if (!todo.length) { resolveCodeOnly(onProgress); return; }
   const lines = todo.map((t, i) => {
     const cur = currentSummary(t);
     const hint = t.config?.genHint ? ` ${t.config.genHint}` : "";
@@ -743,8 +850,8 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     `calls in one response, in that order — no reasoning, prose, or text between ` +
     `calls.\n\n${lines}\n\n` +
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
-    `World Sim Roll and DnD DC are rolled/computed by code — call them without guessing values. ` +
-    `Call all of them — a skipped tool leaves its tracker stale.`;
+    `Code-only trackers (dice rolls, World Sim Event, DnD Outcome) are resolved by code after the batch — do not call them. ` +
+    `Call all of the listed tools — a skipped tool leaves its tracker stale.`;
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
   // The batch must stay "normal" so ST runs its tool calls; the
@@ -763,6 +870,8 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     await ctx().deleteLastMessage?.();
     await ctx().saveChat?.();
   }
+  // Code-only trackers (dice, World Sim Event, DnD Outcome) resolve in code.
+  resolveCodeOnly(onProgress);
   // Codex joins the auto pass only through its own opt-in flags.
   if (autoOnly) await updateCodexAuto(onProgress);
 }
