@@ -182,6 +182,22 @@ function stripLabel(line) {
   return line.replace(/^(?=[^:\n]{0,28}[A-Za-z])[\w'"’ .-]{1,28}:\s*/, "").trim();
 }
 
+/**
+ * Prose-safe cleaner for the editor: strip leaked thinking blocks and
+ * stray fences, but PRESERVE paragraph breaks — unlike clean(), which
+ * stops at the first blank line (correct for single-value answers).
+ */
+function cleanEdited(text) {
+  let v = text.trim();
+  v = v.replace(/<think>[\s\S]*?<\/think>/gi, "");
+  v = v.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "");
+  v = v.replace(/<\|channel\|>[\s\S]*?<\|message\|>/gi, "");
+  v = v.replace(/<\|[^|>]{1,30}\|>/g, "");
+  v = v.replace(/<\/?[a-z][\w-]{0,24}>/gi, "");
+  v = v.replace(/^```[\s\S]*?\n|```$/g, "");
+  return v.trim();
+}
+
 function clean(text) {
   let v = text.trim();
   // Reasoning models (thinking blocks) — amputate before anything else.
@@ -679,7 +695,7 @@ export async function editMessage(onProgress = () => {}) {
     console.error("[Chronicle] editor failed:", err);
     return;
   }
-  const edited = clean(String(raw ?? ""));
+  const edited = cleanEdited(String(raw ?? ""));
   if (!edited || edited === last.mes) return;
   last.mes = edited;
   ctx().updateMessageBlock?.(chat.length - 1, last);
