@@ -58,7 +58,7 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
   // GENERATION_STARTED increments past — so no guard is needed there.
   let batchSeq = -1;
   let batchPending = false;
-  // Main reply thinking budget (gen.mainThinkingBudget, default 512):
+  // Main reply thinking budget (gen.mainThinkingBudget, default 1024):
   // applied only to a plain "normal" generation (no quiet_prompt,
   // no depth — editor/tracker calls are excluded), restored when the
   // generation finishes. Agent calls carry their own budgets.

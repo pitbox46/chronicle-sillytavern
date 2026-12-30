@@ -19,7 +19,7 @@ export function genSettings() {
   root.gen.contextMessages ??= 6;
   root.gen.autoUpdate ??= false;
   root.gen.reasoningEffort ??= "auto"; // auto | low | high | max | none
-  root.gen.mainThinkingBudget ??= 512;   // main reply: thinking_budget_tokens cap (0 = no cap)
+  root.gen.mainThinkingBudget ??= 1024;  // main reply: thinking_budget_tokens cap (0 = no cap)
   root.gen.editorThinkingBudget ??= 256; // editor agent: thinking_budget_tokens cap (0 = no cap)
   root.gen.trackerThinkingBudget ??= 1024; // tracker agent: thinking_budget_tokens cap (0 = no cap)
   root.gen.agentUseOwnBody ??= false;  // false = inherit connection profile's custom_include_body
@@ -94,7 +94,7 @@ export function mountSettingsTab() {
           <label class="chr-settings-row">
             <span>Thinking budgets <small>(thinking_budget_tokens caps; 0 = no cap — main reply is capped before agents run)</small></span>
             <span style="display:flex;gap:6px;">
-              <input type="number" id="chr-main-budget" class="text_pole" min="0" step="16" title="Main reply" value="${cfg.gen.mainThinkingBudget ?? 512}">
+              <input type="number" id="chr-main-budget" class="text_pole" min="0" step="16" title="Main reply" value="${cfg.gen.mainThinkingBudget ?? 1024}">
               <input type="number" id="chr-editor-budget" class="text_pole" min="0" step="16" title="Editor" value="${cfg.gen.editorThinkingBudget ?? 256}">
               <input type="number" id="chr-tracker-budget" class="text_pole" min="0" step="16" title="Tracker" value="${cfg.gen.trackerThinkingBudget ?? 1024}">
             </span>
