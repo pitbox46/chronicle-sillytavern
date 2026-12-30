@@ -15,7 +15,7 @@
 import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
-import { clampInt, advanceClock, advanceDate } from "./rules.js";
+import { clampInt, parseClock, advanceClock, advanceDate } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
 import { emit } from "./bus.js";
 
@@ -58,22 +58,22 @@ export function buildParameters(t) {
   const r = t.config?.rules ?? {};
   // Clock/date: initial value once, then only elapsed minutes / days.
   if (r.clock) {
-    if (!String(t.value ?? "").trim()) return { type: "object", properties: {
-      value: { type: "string", description: `Initial ${t.name} (12-hour clock)` } }, required: ["value"] };
-    return { type: "object", properties: {
-      elapsedMinutes: { type: "integer", minimum: 0, description: "Minutes elapsed since the current time (forward only)" } }, required: ["elapsedMinutes"] };
+    if (!String(t.value ?? "").trim()) return { type: "object", additionalProperties: false, properties: {
+      value: { type: "string", pattern: "^\\d{1,2}:\\d{2} (AM|PM)$", description: `Initial ${t.name} — 12-hour clock only, e.g. 04:20 PM` } }, required: ["value"] };
+    return { type: "object", additionalProperties: false, properties: {
+      elapsedMinutes: { type: "integer", minimum: 0, description: "Incremental: minutes elapsed since the current time (forward only)" } }, required: ["elapsedMinutes"] };
   }
   if (r.date) {
-    if (!String(t.value ?? "").trim()) return { type: "object", properties: {
-      value: { type: "string", description: `Initial ${t.name}` } }, required: ["value"] };
-    return { type: "object", properties: {
-      days: { type: "integer", minimum: 0, description: "Days elapsed since the current date (forward only)" } }, required: ["days"] };
+    if (!String(t.value ?? "").trim()) return { type: "object", additionalProperties: false, properties: {
+      value: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: `Initial ${t.name} — ISO YYYY-MM-DD only, e.g. 2026-01-01` } }, required: ["value"] };
+    return { type: "object", additionalProperties: false, properties: {
+      days: { type: "integer", minimum: 0, description: "Incremental: days elapsed since the current date (forward only)" } }, required: ["days"] };
   }
   // Delta trackers (rules.delta): the model reports a change, code applies it.
   if (r.delta) {
-    const delta = { type: "integer", description: `Change to ${t.name} (${r.delta.forwardOnly ? "forward only" : "forward or backward"})` };
+    const delta = { type: "integer", description: `Incremental change to ${t.name} — report the delta only (${r.delta.forwardOnly ? "forward only" : "forward or backward"}); code adds it to the current value` };
     if (r.delta.forwardOnly) delta.minimum = 0;
-    return { type: "object", properties: { delta }, required: ["delta"] };
+    return { type: "object", additionalProperties: false, properties: { delta }, required: ["delta"] };
   }
   switch (t.type) {
     case "text": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name}` } }, required: ["value"] };
@@ -115,7 +115,7 @@ export function applyToolCall(t, args = {}) {
   // Clock: initial value once, then forward-only elapsed minutes.
   if (r.clock) {
     if (!String(t.value ?? "").trim()) {
-      if (typeof args.value === "string" && args.value.trim()) store.setValue(t.id, args.value.trim());
+      if (typeof args.value === "string" && parseClock(args.value.trim()) !== null) store.setValue(t.id, args.value.trim());
       return true;
     }
     if (Number.isFinite(Number(args.elapsedMinutes))) {
@@ -126,7 +126,7 @@ export function applyToolCall(t, args = {}) {
   // Date: initial value once, then forward-only days.
   if (r.date) {
     if (!String(t.value ?? "").trim()) {
-      if (typeof args.value === "string" && args.value.trim()) store.setValue(t.id, args.value.trim());
+      if (typeof args.value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.value.trim())) store.setValue(t.id, args.value.trim());
       return true;
     }
     if (Number.isFinite(Number(args.days))) {
@@ -248,10 +248,11 @@ export function registerTools() {
     const r = t.config?.rules ?? {};
     if (r.dice || r.tableSelect || r.diceOutcome) continue;
     registeredNames.add(toolName(t));
+    const inc = r.delta || r.clock || r.date ? "Incremental update — report only the change; code applies it to the current value. " : "";
     ToolManager.registerFunctionTool({
       name: toolName(t),
       displayName: `Chronicle: ${t.name}`,
-      description: `Update the "${t.name}" tracker. ${t.config?.genHint || ""} Call after writing prose; do not print this tracker in prose.`,
+      description: `${inc}Update the "${t.name}" tracker. ${t.config?.genHint || ""}`,
       parameters: buildParameters(t),
       action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); emit("chronicle-updated"); emit("codex-render"); return "ok"; },
       // Stealth: no toast per invocation (19 toasts flooded the UI).

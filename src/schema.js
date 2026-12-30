@@ -77,7 +77,10 @@ export function defaultTrackers() {
     rules: { clock: true },
   }));
   t.push(createTracker("Weather", "text"));
-  t.push(createTracker("Temperature", "text"));
+  t.push(createTracker("Temperature", "text", {
+    genHint: "Report in degrees Fahrenheit (°F), not Celsius.",
+    unit: "°F",
+  }));
   t.push(createTracker("Recent Events", "list", { keepLast: 5 }, false));
   t.push(createTracker("Inventory", "list"));
   t.push(createTracker("Present Characters", "table", {

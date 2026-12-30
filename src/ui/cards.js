@@ -65,9 +65,12 @@ const num = (v, fallback = 0) => {
 
 function renderText(t, rerender) {
   const body = el("div", "chr-body");
-  body.appendChild(editable(el("div", "chr-value"), t.value, (v) => {
+  const row = el("div", "chr-inline");
+  row.appendChild(editable(el("div", "chr-value"), t.value, (v) => {
     store.setValue(t.id, v); rerender();
   }));
+  if (t.config.unit) row.appendChild(el("span", "chr-unit", t.config.unit));
+  body.appendChild(row);
   return body;
 }
 

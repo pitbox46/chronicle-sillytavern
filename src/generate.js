@@ -403,7 +403,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         if (!String(t.value ?? "").trim()) {
           const v = await askValue(
             `Set the initial ${name} for this story.`,
-            trackerHint(t, `Reply with ONLY the initial ${name}, no explanation.`));
+            trackerHint(t, `Reply with ONLY the initial ${name} in ISO YYYY-MM-DD format (e.g. 2026-01-01), no explanation.`));
           if (v) store.setValue(t.id, firstLine(v));
           return !!v;
         }
@@ -833,22 +833,29 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   const lines = todo.map((t, i) => {
     const cur = currentSummary(t);
     const hint = t.config?.genHint ? ` ${t.config.genHint}` : "";
-    return `${i + 1}. ${toolSlug(t.name)} (${t.name})${cur ? ` — current: ${cur}` : ""}${hint}`;
+    const r = t.config?.rules ?? {};
+    const inc = r.delta || r.clock || r.date ? " (incremental: report the change only)" : "";
+    return `${i + 1}. ${toolSlug(t.name)} (${t.name})${cur ? ` — current: ${cur}` : ""}${hint}${inc}`;
   }).join("\n");
+  // Context is limited to the last exchange plus current state.
   // The prompt is framed as a System task (quietToLoud: false) so
-  // Generate does not append a character continuation header — the
-  // model must stop the story and only read the last message.
+  // Generate does not append a character continuation header.
+  const lastChat = ctx().chat ?? [];
+  const lastUser = [...lastChat].reverse().find((m) => m?.is_user && String(m.mes ?? "").trim());
+  const lastAssistant = [...lastChat].reverse().find((m) => !m?.is_user && !m?.is_system && String(m.mes ?? "").trim());
   const prompt =
     `<<END OF THE STORY — DO NOT CONTINUE IT>>\n\n` +
-    `[Chronicle state update — a separate task, not a reply]\n` +
-    `${castLine()}\n\n` +
-    `Read ONLY the last assistant message above. Do not invent events, actions, ` +
-    `dialogue, or new developments — derive tracker values only from what that ` +
-    `message shows. Do not write prose, and do not output any XML tags or ` +
-    `internal-state blocks. Call every tool below exactly once, in this order, ` +
-    `with typed parameters (integers within their declared ranges). Emit all tool ` +
-    `calls in one response, in that order — no reasoning, prose, or text between ` +
-    `calls.\n\n${lines}\n\n` +
+    `[Chronicle state update — a separate task, not a reply]\n\n` +
+    `Last user message:\n${lastUser?.mes ?? "(none)"}\n\n` +
+    `Last assistant message:\n${lastAssistant?.mes ?? "(none)"}\n\n` +
+    `Current state:\n${lines}\n\n` +
+    `Use only these three inputs (last user message, last assistant message, current state). ` +
+    `Do not use earlier messages, and do not invent events, actions, or dialogue. ` +
+    `Do not write prose, and do not output any XML tags or internal-state blocks. ` +
+    `Call every tool below exactly once, in this order, with typed parameters ` +
+    `(integers within their declared ranges). Incremental tools report only the change; ` +
+    `code applies it to the current value. Emit all tool calls in one response, in ` +
+    `that order — no reasoning, prose, or text between calls.\n\n` +
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
     `Code-only trackers (dice rolls, World Sim Event, DnD Outcome) are resolved by code after the batch — do not call them. ` +
     `Call all of the listed tools — a skipped tool leaves its tracker stale.`;
