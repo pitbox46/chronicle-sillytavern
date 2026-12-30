@@ -58,7 +58,7 @@ function genConfig() {
     systemPrompt: root.gen.systemPrompt || DEFAULT_GEN_PROMPT,
     useInstruct: root.gen.useInstruct ?? false,
     reasoningEffort: root.gen.reasoningEffort || "auto",
-    trackerThinkingBudget: root.gen.trackerThinkingBudget ?? 1024, // 0 = no cap
+    trackerThinkingBudget: root.gen.trackerThinkingBudget ?? 256, // 0 = no cap
   };
 }
 
@@ -740,7 +740,9 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     `dialogue, or new developments — derive tracker values only from what that ` +
     `message shows. Do not write prose, and do not output any XML tags or ` +
     `internal-state blocks. Call every tool below exactly once, in this order, ` +
-    `with typed parameters (integers within their declared ranges).\n\n${lines}\n\n` +
+    `with typed parameters (integers within their declared ranges). Emit all tool ` +
+    `calls in one response, in that order — no reasoning, prose, or text between ` +
+    `calls.\n\n${lines}\n\n` +
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
     `World Sim Roll and DnD DC are rolled/computed by code — call them without guessing values. ` +
     `Call all of them — a skipped tool leaves its tracker stale.`;
@@ -753,7 +755,7 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   try {
     // Agent call: own or inherited custom_include_body, tracker thinking budget.
     await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }),
-      { thinkingBudget: settingsRoot().gen?.trackerThinkingBudget ?? 1024 });
+      { thinkingBudget: settingsRoot().gen?.trackerThinkingBudget ?? 256 });
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
   }
