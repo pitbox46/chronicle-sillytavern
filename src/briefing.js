@@ -6,7 +6,7 @@
  * are skipped so the briefing never wastes a token.
  */
 
-import { trackers } from "./store.js";
+import { trackers, isPresent } from "./store.js";
 import { currentLocation, locationPath, people, sections, entryTree, meta, locations } from "./codex.js";
 import { ctx, settingsRoot } from "./ctx.js";
 import { normCol } from "./schema.js";
@@ -121,12 +121,49 @@ function codexLines() {
   return out;
 }
 
+/**
+ * All table trackers merged by character name — one line per
+ * character, every state field together (Bonds, Lust, Agenda,
+ * Thoughts…), present-only via the roster. Writing stays per
+ * state type; the model reads per character.
+ */
+function characterLines() {
+  const tables = trackers().filter((t) => t.type === "table" && t.sendToAI);
+  if (!tables.length) return [];
+  const byName = new Map();
+  for (const t of tables) {
+    const columns = (t.config.columns ?? []).map(normCol);
+    for (const r of t.value?.rows ?? []) {
+      if (!r?.name || !isPresent(r)) continue;
+      const entry = byName.get(String(r.name).toLowerCase()) ?? { name: r.name, fields: [] };
+      const rowCols = [...columns, ...((r.extraCols ?? []).map(normCol))];
+      for (const c of rowCols) {
+        const v = r.fields?.[c.name];
+        if (isEmpty(v)) continue;
+        if (entry.fields.some((f) => f[0].name === c.name)) continue; // first wins
+        entry.fields.push([c, v]);
+      }
+      byName.set(String(r.name).toLowerCase(), entry);
+    }
+  }
+  return [...byName.values()]
+    .filter((e) => e.fields.length)
+    .map((e) => `${e.name} (${e.fields.map(([c, v]) =>
+      `${c.name.toLowerCase()}: ${c.kind === "int" ? fmtInt(v) : c.kind === "percent" ? `${Math.max(0, Math.min(100, Number(v) || 0))}%` : v}`).join("; ")})`);
+}
+
 /** The full briefing text ("" when there is nothing to say). */
 export function buildBriefing() {
-  const trackerLines = trackers()
-    .filter((t) => t.sendToAI)
-    .map(line)
-    .filter(Boolean);
+  const trackerLines = [];
+  let charsDone = false;
+  for (const t of trackers().filter((t) => t.sendToAI)) {
+    if (t.type === "table") {
+      if (!charsDone) { trackerLines.push(...characterLines()); charsDone = true; }
+      continue;
+    }
+    const l = line(t);
+    if (l) trackerLines.push(l);
+  }
   const lines = [...codexLines(), ...trackerLines];
   if (!lines.length) return "";
 

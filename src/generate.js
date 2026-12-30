@@ -320,15 +320,14 @@ export function prunePreserving(items, max, prefix) {
   return [...kept, ...rest.slice(overflow)];
 }
 
-/** Count present/off-screen rows across table trackers (for tableSelect). */
+/** Count present/off-screen rows — roster only (presence is defined once). */
 export function sceneCounts() {
   let named = 0, offScreen = 0;
-  for (const t of store.trackers()) {
-    if (t.type !== "table") continue;
-    for (const r of t.value?.rows ?? []) {
-      if (r.name) named++;
-      if (r.present === false) offScreen++;
-    }
+  const roster = store.rosterTracker();
+  if (!roster) return { named: 0, offScreen: 0 };
+  for (const r of roster.value?.rows ?? []) {
+    if (r.name) named++;
+    if (r.present === false) offScreen++;
   }
   return { named, offScreen };
 }
@@ -456,6 +455,16 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       const columns = (t.config.columns ?? []).map(normCol);
 
       // Step 1 — presence discovery: who is actually in the scene?
+      // Only the roster discovers presence; other tables derive it
+      // by character name from the roster (defined once).
+      const roster = store.rosterTracker();
+      if (roster && roster.id !== t.id) {
+        const map = store.presentByName();
+        for (const row of value.rows) {
+          row.present = map?.has(String(row.name).toLowerCase())
+            ? map.get(String(row.name).toLowerCase()) : row.present !== false;
+        }
+      } else {
       onProgress(`${name} · who is present?`);
       const known = value.rows.map((r) => r.name).join(", ") || "(none yet)";
       // Presence discovery is generic — it must not carry the tracker's
@@ -479,6 +488,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
           // Link to the Codex: everyone present has, by definition, been met.
           try { cx.ensurePerson(n, true); } catch (e) { console.error("[Chronicle] codex link:", e); }
         }
+      }
       }
 
       for (const row of value.rows) {

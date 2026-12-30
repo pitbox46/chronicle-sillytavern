@@ -68,6 +68,35 @@ export function getTracker(id) {
   return trackers().find((t) => t.id === id) ?? null;
 }
 
+/**
+ * The roster: the FIRST table tracker. Presence is defined ONLY
+ * here — every other table tracker derives it by character name.
+ */
+export function rosterTracker() {
+  return trackers().find((t) => t.type === "table") ?? null;
+}
+
+/** name (lowercased) -> present, from the roster only. */
+export function presentByName() {
+  const r = rosterTracker();
+  if (!r) return null;
+  const map = new Map();
+  for (const row of r.value?.rows ?? []) {
+    if (row?.name) map.set(String(row.name).toLowerCase(), row.present !== false);
+  }
+  return map;
+}
+
+/** Effective presence for a row: roster wins when the character is
+ * listed there; otherwise the row's own flag. */
+export function isPresent(row) {
+  const map = presentByName();
+  if (map && map.has(String(row?.name ?? "").toLowerCase())) {
+    return map.get(String(row.name).toLowerCase());
+  }
+  return row?.present !== false;
+}
+
 export function persist() {
   saveChatMeta();
   emit("changed");

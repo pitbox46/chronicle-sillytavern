@@ -257,16 +257,24 @@ function renderTable(t, rerender) {
   }
 
   v.rows.forEach((row, ri) => {
-    const card = el("div", "chr-row-card" + (row.present === false ? " chr-absent" : ""));
+    const card = el("div", "chr-row-card" + (store.isPresent(row) ? "" : " chr-absent"));
     const head = el("div", "chr-row-head");
 
-    const present = el("button", "chr-present", row.present === false ? "○" : "●");
-    present.title = row.present === false ? "Absent — click to mark present" : "Present — click to mark absent";
-    present.addEventListener("click", () => {
-      const copy = structuredClone(v);
-      copy.rows[ri].present = row.present === false;
-      store.setValue(t.id, copy); rerender();
-    });
+    // Presence is defined ONLY in the roster (first table tracker);
+    // other tables show it derived, read-only.
+    const isRoster = store.rosterTracker()?.id === t.id;
+    const effectivePresent = store.isPresent(row);
+    const present = el("button", "chr-present", effectivePresent ? "●" : "○");
+    if (isRoster) {
+      present.title = effectivePresent ? "Present — click to mark absent" : "Absent — click to mark present";
+      present.addEventListener("click", () => {
+        const copy = structuredClone(v);
+        copy.rows[ri].present = !effectivePresent;
+        store.setValue(t.id, copy); rerender();
+      });
+    } else {
+      present.title = `Presence is set in ${store.rosterTracker()?.name ?? "the roster"} — read-only here`;
+    }
 
     const name = editable(el("span", "chr-row-name"), row.name, (nv) => {
       const copy = structuredClone(v);
