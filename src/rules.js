@@ -76,13 +76,47 @@ export function advanceClock(value, minutes) {
   return formatClock(base + Math.max(0, Number(minutes)));
 }
 
-/** Advance a date string by whole days (forward only), returning ISO YYYY-MM-DD. */
+/** Parse "Month DD, YYYY" (optionally preceded by "Day N -") into parts, or null. */
+export function parseDateParts(value) {
+  const m = String(value ?? "").trim().match(/([A-Z][a-z]+)\s+(\d{1,2}),\s*(\d{4})/);
+  if (!m) return null;
+  const months = ["January", "February", "March", "April", "May", "June",
+    "July", "August", "September", "October", "November", "December"];
+  const mi = months.indexOf(m[1]);
+  if (mi === -1) return null;
+  return { month: mi, day: Number(m[2]), year: Number(m[3]) };
+}
+
+/** Is this value a parseable date (ISO or Month DD, YYYY)? */
+export function isDateValue(value) {
+  return /^\d{4}-\d{2}-\d{2}$/.test(String(value ?? "").trim()) || parseDateParts(value) !== null;
+}
+
+/** Advance a date by whole days (forward only). Preserves "Day N - Weekday,
+ *  Month DD, YYYY" format when present; ISO otherwise. */
 export function advanceDate(value, days) {
+  const n = Number.isFinite(Number(days)) ? Math.max(0, Number(days)) : 0;
+  const parts = parseDateParts(value);
+  if (parts) {
+    const d = new Date(Date.UTC(parts.year, parts.month, parts.day) + n * 86400000);
+    const dayMatch = String(value ?? "").trim().match(/^Day\s+(\d+)/);
+    const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+    const months = ["January", "February", "March", "April", "May", "June",
+      "July", "August", "September", "October", "November", "December"];
+    const datePart = `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    return dayMatch
+      ? `Day ${Number(dayMatch[1]) + n} - ${weekdays[d.getUTCDay()]}, ${datePart}`
+      : datePart;
+  }
   const base = Date.parse(String(value ?? "").trim());
-  if (!Number.isFinite(base) || !Number.isFinite(Number(days))) return value;
-  const d = new Date(base + Math.max(0, Number(days)) * 86400000);
+  if (!Number.isFinite(base)) return value;
+  const d = new Date(base + n * 86400000);
   return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, "0")}-${String(d.getUTCDate()).padStart(2, "0")}`;
 }
+
+/** Clock/date detection: explicit rule, or the canonical tracker name. */
+export function isClock(t) { return t?.config?.rules?.clock || t?.name === "Time"; }
+export function isDate(t) { return t?.config?.rules?.date || t?.name === "Date"; }
 
 /** Modifier from a bounded score (e.g. Bond -> DC mod). */
 export function scoreModifier(value, tiers) {

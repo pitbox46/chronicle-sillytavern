@@ -16,6 +16,7 @@ import * as store from "./store.js";
 import {
   clampInt, rollDice, applyPeriodic, ageBullets, capList,
   selectTable, eventFromTable, diceOutcome, advanceClock, advanceDate,
+  isClock, isDate,
 } from "./rules.js";
 
 /** Code-only resolution: dice rolls, World Sim Event (tableSelect),
@@ -383,7 +384,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
   switch (t.type) {
     case "text": {
       // Clock/date: initial value once, then only elapsed minutes / days.
-      if (t.config?.rules?.clock) {
+      if (isClock(t)) {
         onProgress(name);
         if (!String(t.value ?? "").trim()) {
           const v = await askValue(
@@ -398,7 +399,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         if (Number.isFinite(Number(v))) store.setValue(t.id, advanceClock(t.value, Math.max(0, Number(v))));
         return Number.isFinite(Number(v));
       }
-      if (t.config?.rules?.date) {
+      if (isDate(t)) {
         onProgress(name);
         if (!String(t.value ?? "").trim()) {
           const v = await askValue(
@@ -460,56 +461,33 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       }
       // Locked trackers (e.g. DC) keep their value until the task ends.
       if (t.config?.rules?.locked && t.value != null && t.value !== "") return false;
-      if (t.config?.rules?.delta) {
-        const v = await askValue(
-          `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nHow much has "${name}" changed in the recent scene?`,
-          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
-        if (!Number.isFinite(Number(v))) return false;
-        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
-        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? -Infinity, t.config.max ?? Infinity));
-        return true;
-      }
       const v = await askValue(
-        `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nWhat is "${name}" now?`,
-        trackerHint(t,`Reply with a single number only — the current value of "${name}". Repeat the current value if nothing changed.`));
-      const min = t.config.min ?? -Infinity;
-      const max = t.config.max ?? Infinity;
-      store.setValue(t.id, clampInt(firstNumber(v, t.value), min, max));
+        `Current "${name}": ${t.value}${t.config.unit ? " " + t.config.unit : ""}\nHow much has "${name}" changed in the recent scene?`,
+        trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules?.delta?.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+      if (!Number.isFinite(Number(v))) return false;
+      const d = t.config.rules?.delta?.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+      store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? -Infinity, t.config.max ?? Infinity));
       return true;
     }
     case "percent": {
       onProgress(name);
-      if (t.config?.rules?.delta) {
-        const v = await askValue(
-          `Current "${name}": ${t.value}%\nHow much has "${name}" changed in the recent scene?`,
-          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
-        if (!Number.isFinite(Number(v))) return false;
-        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
-        store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? 0, t.config.max ?? 100));
-        return true;
-      }
       const v = await askValue(
-        `Current "${name}": ${t.value}%\nWhat is "${name}" now?`,
-        trackerHint(t,`Reply with a single number between 0 and 100 only — the current percentage for "${name}". Repeat the current value if nothing changed.`));
-      store.setValue(t.id, clampInt(firstNumber(v, t.value), t.config.min ?? 0, t.config.max ?? 100));
+        `Current "${name}": ${t.value}%\nHow much has "${name}" changed in the recent scene?`,
+        trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules?.delta?.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+      if (!Number.isFinite(Number(v))) return false;
+      const d = t.config.rules?.delta?.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+      store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
     case "progress": {
       onProgress(name);
       const cur = t.value ?? { current: 0, max: 100 };
-      if (t.config?.rules?.delta) {
-        const v = await askValue(
-          `Current "${name}": ${cur.current} out of ${cur.max}\nHow much has "${name}" changed in the recent scene?`,
-          trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules.delta.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
-        if (!Number.isFinite(Number(v))) return false;
-        const d = t.config.rules.delta.forwardOnly ? Math.max(0, Number(v)) : Number(v);
-        store.setValue(t.id, { ...cur, current: clampInt((cur.current || 0) + d, 0, cur.max || 100) });
-        return true;
-      }
       const v = await askValue(
-        `Current "${name}": ${cur.current} out of ${cur.max}\nWhat is the current amount of "${name}" now (not the maximum)?`,
-        trackerHint(t,`Reply with a single number only — the current amount of "${name}" (not the maximum). Repeat the current value if nothing changed.`));
-      store.setValue(t.id, { ...cur, current: clampInt(firstNumber(v, cur.current), 0, cur.max || 100) });
+        `Current "${name}": ${cur.current} out of ${cur.max}\nHow much has "${name}" changed in the recent scene?`,
+        trackerHint(t, `Reply with a single signed integer only — the change (${t.config.rules?.delta?.forwardOnly ? "0 or more" : "positive or negative"}). 0 if unchanged.`));
+      if (!Number.isFinite(Number(v))) return false;
+      const d = t.config.rules?.delta?.forwardOnly ? Math.max(0, Number(v)) : Number(v);
+      store.setValue(t.id, { ...cur, current: clampInt((cur.current || 0) + d, 0, cur.max || 100) });
       return true;
     }
     case "list": {

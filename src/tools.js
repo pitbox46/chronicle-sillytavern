@@ -15,7 +15,7 @@
 import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol } from "./schema.js";
-import { clampInt, parseClock, advanceClock, advanceDate } from "./rules.js";
+import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
 import { emit } from "./bus.js";
 
@@ -57,22 +57,23 @@ function columnParam(col) {
 export function buildParameters(t) {
   const r = t.config?.rules ?? {};
   // Clock/date: initial value once, then only elapsed minutes / days.
-  if (r.clock) {
+  if (isClock(t)) {
     if (!String(t.value ?? "").trim()) return { type: "object", additionalProperties: false, properties: {
       value: { type: "string", pattern: "^\\d{1,2}:\\d{2} (AM|PM)$", description: `Initial ${t.name} — 12-hour clock only, e.g. 04:20 PM` } }, required: ["value"] };
     return { type: "object", additionalProperties: false, properties: {
       elapsedMinutes: { type: "integer", minimum: 0, description: "Incremental: minutes elapsed since the current time (forward only)" } }, required: ["elapsedMinutes"] };
   }
-  if (r.date) {
+  if (isDate(t)) {
     if (!String(t.value ?? "").trim()) return { type: "object", additionalProperties: false, properties: {
-      value: { type: "string", pattern: "^\\d{4}-\\d{2}-\\d{2}$", description: `Initial ${t.name} — ISO YYYY-MM-DD only, e.g. 2026-01-01` } }, required: ["value"] };
+      value: { type: "string", description: `Initial ${t.name} — ISO YYYY-MM-DD or Day # - Weekday, Month DD, YYYY only` } }, required: ["value"] };
     return { type: "object", additionalProperties: false, properties: {
       days: { type: "integer", minimum: 0, description: "Incremental: days elapsed since the current date (forward only)" } }, required: ["days"] };
   }
-  // Delta trackers (rules.delta): the model reports a change, code applies it.
-  if (r.delta) {
-    const delta = { type: "integer", description: `Incremental change to ${t.name} — report the delta only (${r.delta.forwardOnly ? "forward only" : "forward or backward"}); code adds it to the current value` };
-    if (r.delta.forwardOnly) delta.minimum = 0;
+  // Numeric trackers are incremental by default (rules.delta opts in
+  // forward-only); the model reports a change, code applies it.
+  if (["number", "percent", "progress"].includes(t.type) && !r.locked && !r.dice) {
+    const delta = { type: "integer", description: `Incremental change to ${t.name} — report the delta only (${r.delta?.forwardOnly ? "forward only" : "forward or backward"}); code adds it to the current value` };
+    if (r.delta?.forwardOnly) delta.minimum = 0;
     return { type: "object", additionalProperties: false, properties: { delta }, required: ["delta"] };
   }
   switch (t.type) {
@@ -81,11 +82,11 @@ export function buildParameters(t) {
     case "number":
       if (r.dice) return { type: "object", properties: {}, required: [] };
       if (r.locked) {
-        return { type: "object", properties: { value: { type: "integer", minimum: t.config.min ?? 1, maximum: t.config.max ?? 20, description: `Locked ${t.name} (set once)` } }, required: ["value"] };
+        return { type: "object", additionalProperties: false, properties: { value: { type: "integer", minimum: t.config.min ?? 1, maximum: t.config.max ?? 20, description: `Locked ${t.name} (set once)` } }, required: ["value"] };
       }
-      return { type: "object", properties: { value: { type: "integer", minimum: t.config.min, maximum: t.config.max, description: `Current ${t.name}` } }, required: ["value"] };
-    case "percent": return { type: "object", properties: { value: { type: "integer", minimum: t.config.min ?? 0, maximum: t.config.max ?? 100, description: `Current ${t.name} (0-100)` } }, required: ["value"] };
-    case "progress": return { type: "object", properties: { value: { type: "integer", minimum: 0, maximum: t.config.max ?? 100, description: `Current ${t.name} amount` } }, required: ["value"] };
+      return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} — report the delta only; code adds it to the current value` } }, required: ["delta"] };
+    case "percent": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} (0-100) — report the delta only; code adds it to the current value` } }, required: ["delta"] };
+    case "progress": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} amount — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "list":
       if (r.aging) return { type: "object", properties: { bullet: { type: "string", description: `One new ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none` } }, required: [] };
       return { type: "object", properties: { items: { type: "array", items: { type: "string" }, description: `Updated ${t.name} items` } }, required: ["items"] };
@@ -113,7 +114,7 @@ export function applyToolCall(t, args = {}) {
   invokedIds.add(t.id);
 
   // Clock: initial value once, then forward-only elapsed minutes.
-  if (r.clock) {
+  if (isClock(t)) {
     if (!String(t.value ?? "").trim()) {
       if (typeof args.value === "string" && parseClock(args.value.trim()) !== null) store.setValue(t.id, args.value.trim());
       return true;
@@ -124,9 +125,9 @@ export function applyToolCall(t, args = {}) {
     return true;
   }
   // Date: initial value once, then forward-only days.
-  if (r.date) {
+  if (isDate(t)) {
     if (!String(t.value ?? "").trim()) {
-      if (typeof args.value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(args.value.trim())) store.setValue(t.id, args.value.trim());
+      if (typeof args.value === "string" && isDateValue(args.value.trim())) store.setValue(t.id, args.value.trim());
       return true;
     }
     if (Number.isFinite(Number(args.days))) {
@@ -146,31 +147,29 @@ export function applyToolCall(t, args = {}) {
     }
     case "number": {
       if (r.locked && Number(t.value) > 0) return false; // locked: keep once set
-      if (r.delta && Number.isFinite(Number(args.delta))) {
-        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+      if (Number.isFinite(Number(args.delta))) {
+        const d = r.delta?.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
         store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? -Infinity, t.config.max ?? Infinity));
         return true;
       }
-      if (Number.isFinite(Number(args.value))) store.setValue(t.id, clampInt(Number(args.value), t.config.min ?? -Infinity, t.config.max ?? Infinity));
+      if (r.locked && Number.isFinite(Number(args.value))) store.setValue(t.id, clampInt(Number(args.value), t.config.min ?? -Infinity, t.config.max ?? Infinity));
       return true;
     }
     case "percent": {
-      if (r.delta && Number.isFinite(Number(args.delta))) {
-        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+      if (Number.isFinite(Number(args.delta))) {
+        const d = r.delta?.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
         store.setValue(t.id, clampInt((Number(t.value) || 0) + d, t.config.min ?? 0, t.config.max ?? 100));
         return true;
       }
-      if (Number.isFinite(Number(args.value))) store.setValue(t.id, clampInt(Number(args.value), t.config.min ?? 0, t.config.max ?? 100));
       return true;
     }
     case "progress": {
       const cur = t.value ?? { current: 0, max: 100 };
-      if (r.delta && Number.isFinite(Number(args.delta))) {
-        const d = r.delta.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
+      if (Number.isFinite(Number(args.delta))) {
+        const d = r.delta?.forwardOnly ? Math.max(0, Number(args.delta)) : Number(args.delta);
         store.setValue(t.id, { ...cur, current: clampInt((cur.current || 0) + d, 0, cur.max || t.config.max || 100) });
         return true;
       }
-      if (Number.isFinite(Number(args.value))) store.setValue(t.id, { ...cur, current: clampInt(Number(args.value), 0, cur.max || t.config.max || 100) });
       return true;
     }
     case "list": {
@@ -248,7 +247,8 @@ export function registerTools() {
     const r = t.config?.rules ?? {};
     if (r.dice || r.tableSelect || r.diceOutcome) continue;
     registeredNames.add(toolName(t));
-    const inc = r.delta || r.clock || r.date ? "Incremental update — report only the change; code applies it to the current value. " : "";
+    const inc = r.delta || isClock(t) || isDate(t) || (["number", "percent", "progress"].includes(t.type) && !r.locked && !r.dice)
+      ? "Incremental update — report only the change; code applies it to the current value. " : "";
     ToolManager.registerFunctionTool({
       name: toolName(t),
       displayName: `Chronicle: ${t.name}`,
