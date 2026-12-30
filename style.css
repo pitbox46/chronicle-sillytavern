@@ -55,6 +55,20 @@
   padding: 8px 10px;
   background: rgba(255,255,255,.03);
 }
+.chr-card--aware {
+  border-color: var(--chr-accent);
+  background: rgba(255,255,255,.07);
+}
+.chr-hidden-toggle {
+  background: none;
+  border: none;
+  color: var(--chr-dim);
+  cursor: pointer;
+  font: inherit;
+  text-align: left;
+  padding: 2px 4px;
+}
+.chr-hidden-toggle:hover { color: var(--chr-ink); }
 .chr-card-head {
   display: flex;
   align-items: center;

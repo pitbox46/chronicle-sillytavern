@@ -6,7 +6,7 @@
  * one renderer in src/ui/cards.js. Nothing else.
  *
  * A tracker:
- * { id, name, type, sendToAI, aiCanUpdate, config: {...}, value }
+ * { id, name, type, sendToAI, aiCanUpdate, visible, config: {...}, value }
  */
 
 export const TYPES = {
@@ -39,7 +39,7 @@ export function newId() {
  * Rule fields pass through untouched: min, subject, rules.
  * `rules` is a declarative rule bag interpreted by rules.js.
  */
-export function createTracker(name, type, config = {}) {
+export function createTracker(name, type, config = {}, visible = true) {
   const meta = TYPES[type];
   if (!meta) throw new Error(`Unknown tracker type: ${type}`);
   return {
@@ -48,6 +48,7 @@ export function createTracker(name, type, config = {}) {
     type,
     sendToAI: true,
     aiCanUpdate: true,
+    visible, // shown in the panel by default (the six aware states)
     autoUpdate: true,   // included in the \ud83d\udd01 auto pass (per-entry switch)
     config: {
       unit: config.unit ?? "",
@@ -76,10 +77,10 @@ export function defaultTrackers() {
   }));
   t.push(createTracker("Weather", "text"));
   t.push(createTracker("Temperature", "text"));
-  t.push(createTracker("Recent Events", "list", { keepLast: 5 }));
+  t.push(createTracker("Recent Events", "list", { keepLast: 5 }, false));
   t.push(createTracker("Inventory", "list"));
   t.push(createTracker("Present Characters", "table", {
     columns: ["Appearance", "Demeanor", { name: "Relationship", kind: "int" }, "Thoughts"],
-  }));
+  }, false));
   return t;
 }

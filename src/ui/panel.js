@@ -18,6 +18,19 @@ import { on, emit } from "../bus.js";
 let busy = false;
 
 let panel = null;
+let showHidden = false; // "Other states" collapsed by default
+
+/** States the player's character is aware of — shown by default. */
+export const AWARE_STATES = {
+  Location: "🗺️", Date: "📅", Time: "🕒",
+  Weather: "🌤️", Temperature: "🌡️", Inventory: "🎒",
+};
+
+/** Visible by default: explicit `visible` wins; legacy trackers fall back to the aware set. */
+function isVisible(t) {
+  if (t.visible !== undefined) return t.visible;
+  return AWARE_STATES[t.name] !== undefined;
+}
 
 export function mount() {
   addLauncher();
@@ -165,16 +178,27 @@ export function render() {
     return;
   }
 
-  for (const t of items) body.appendChild(card(t));
+  const visibleItems = items.filter(isVisible);
+  const hiddenItems = items.filter((t) => !isVisible(t));
+  for (const t of visibleItems) body.appendChild(card(t));
+  if (hiddenItems.length) {
+    const toggleBtn = el("button", "chr-hidden-toggle",
+      `${showHidden ? "▾" : "▸"} Other states (${hiddenItems.length})`);
+    toggleBtn.addEventListener("click", () => { showHidden = !showHidden; render(); });
+    body.appendChild(toggleBtn);
+    if (showHidden) for (const t of hiddenItems) body.appendChild(card(t));
+  }
 }
 
 /* ---------- one tracker card ---------- */
 
 function card(t) {
   const cardEl = el("div", "chr-card");
+  if (AWARE_STATES[t.name]) cardEl.classList.add("chr-card--aware");
 
   const head = el("div", "chr-card-head");
-  const name = el("span", "chr-card-name", t.name);
+  const name = el("span", "chr-card-name",
+    AWARE_STATES[t.name] ? `${AWARE_STATES[t.name]} ${t.name}` : t.name);
   name.title = "Click to edit this tracker";
   name.addEventListener("click", () => openTrackerDialog(t, render));
 

@@ -29,10 +29,12 @@ describe("DC bands and outcomes", () => {
   it("outcome tiers", () => {
     assert.equal(diceOutcome(20, 20).tier, "Crit Success");
     assert.equal(diceOutcome(12, 10).tier, "Success");
-    assert.equal(diceOutcome(9, 10).tier, "Near Miss");
+    assert.equal(diceOutcome(9, 10).tier, "Failure"); // below DC, no Near Miss
     assert.equal(diceOutcome(5, 10).tier, "Failure");
     assert.equal(diceOutcome(1, 10).tier, "Crit Failure");
     assert.equal(diceOutcome(10, 3).tier, "Success"); // delta +7
+    assert.equal(diceOutcome(10, 10).tier, "Success"); // equal to DC
+    assert.equal(diceOutcome(19, 20).tier, "Failure"); // below DC despite high roll
   });
   it("scoreModifier tiers", () => {
     const tiers = [{ min: 15, mod: 4 }, { min: 8, mod: 2 }, { min: 4, mod: 1 },

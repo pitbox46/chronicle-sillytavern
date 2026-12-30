@@ -42,14 +42,14 @@ export function dcBand(dc, bands = DC_BANDS) {
   return bands.find((b) => dc >= b.min && dc <= b.max) ?? null;
 }
 
-/** Outcome from a roll against a locked DC. delta = roll + mods - DC. */
+/** Outcome from a roll against a locked DC. Pure roll vs DC (mods
+ *  only shift the threshold): 1 = Crit Failure, max roll = Crit Success,
+ *  roll + mods >= DC = Success, otherwise Failure. */
 export function diceOutcome(roll, dc, mods = 0, sides = 20) {
   const delta = roll + mods - dc;
-  if (roll === sides || delta >= 8) return { tier: "Crit Success", delta };
-  if (delta >= 0) return { tier: "Success", delta };
-  if (delta >= -3) return { tier: "Near Miss", delta };
-  if (delta >= -7) return { tier: "Failure", delta };
-  return { tier: "Crit Failure", delta };
+  if (roll === 1) return { tier: "Crit Failure", delta };
+  if (roll === sides) return { tier: "Crit Success", delta };
+  return delta >= 0 ? { tier: "Success", delta } : { tier: "Failure", delta };
 }
 
 /** Modifier from a bounded score (e.g. Bond -> DC mod). */
