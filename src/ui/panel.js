@@ -26,10 +26,11 @@ export const AWARE_STATES = {
   Weather: "🌤️", Temperature: "🌡️", Inventory: "🎒",
 };
 
-/** Visible by default: explicit `visible` wins; legacy trackers fall back to the aware set. */
+/** Visible by default: explicit `visible` wins; legacy trackers fall back to the
+ *  aware set (plus Present Characters, shown right below them). */
 function isVisible(t) {
   if (t.visible !== undefined) return t.visible;
-  return AWARE_STATES[t.name] !== undefined;
+  return AWARE_STATES[t.name] !== undefined || t.name === "Present Characters";
 }
 
 export function mount() {
@@ -178,7 +179,12 @@ export function render() {
     return;
   }
 
-  const visibleItems = items.filter(isVisible);
+  // Order: aware states first, then Present Characters, then other visible.
+  const visibleItems = [
+    ...items.filter((t) => isVisible(t) && AWARE_STATES[t.name]),
+    ...items.filter((t) => isVisible(t) && t.name === "Present Characters"),
+    ...items.filter((t) => isVisible(t) && !AWARE_STATES[t.name] && t.name !== "Present Characters"),
+  ];
   const hiddenItems = items.filter((t) => !isVisible(t));
   for (const t of visibleItems) body.appendChild(card(t));
   if (hiddenItems.length) {
@@ -226,6 +232,15 @@ function card(t) {
     render();
   });
 
+  const vis = iconBtn(isVisible(t) ? "🙈" : "👁", isVisible(t)
+    ? `"${t.name}" is shown — click to hide it from your view`
+    : `"${t.name}" is hidden — click to show it`);
+  vis.classList.toggle("chr-dim", !isVisible(t));
+  vis.addEventListener("click", () => {
+    store.updateTracker(t.id, { visible: !isVisible(t) });
+    render();
+  });
+
   const up = iconBtn("↑", "Move up");
   up.addEventListener("click", () => { store.moveTracker(t.id, -1); render(); });
   const down = iconBtn("↓", "Move down");
@@ -236,7 +251,7 @@ function card(t) {
     if (confirm(`Delete tracker "${t.name}"?`)) { store.removeTracker(t.id); render(); }
   });
 
-  head.append(name, gen, autoTog, send, up, down, del);
+  head.append(name, gen, autoTog, send, vis, up, down, del);
   cardEl.appendChild(head);
 
   const renderType = RENDERERS[t.type];

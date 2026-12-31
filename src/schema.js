@@ -85,6 +85,6 @@ export function defaultTrackers() {
   t.push(createTracker("Inventory", "list"));
   t.push(createTracker("Present Characters", "table", {
     columns: ["Appearance", "Demeanor", { name: "Relationship", kind: "int" }, "Thoughts"],
-  }, false));
+  }));
   return t;
 }

@@ -69,7 +69,8 @@ function renderText(t, rerender) {
   row.appendChild(editable(el("div", "chr-value"), t.value, (v) => {
     store.setValue(t.id, v); rerender();
   }));
-  if (t.config.unit) row.appendChild(el("span", "chr-unit", t.config.unit));
+  const unit = t.config.unit || (t.name === "Temperature" ? "°F" : "");
+  if (unit) row.appendChild(el("span", "chr-unit", unit));
   body.appendChild(row);
   return body;
 }

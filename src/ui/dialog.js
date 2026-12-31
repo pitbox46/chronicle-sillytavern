@@ -82,8 +82,9 @@ export function openTrackerDialog(existing, onDone) {
 
   // --- toggles
   const sendToggle = toggle("Send to AI", existing?.sendToAI ?? true);
+  const visToggle = toggle("Show in panel", existing?.visible ?? true);
   const aiToggle = toggle("AI can update (\u21bb buttons)", existing?.aiCanUpdate ?? true);
-  box.append(sendToggle.row, aiToggle.row);
+  box.append(sendToggle.row, visToggle.row, aiToggle.row);
 
   // --- actions
   const actions = el("div", "chr-dialog-actions");
@@ -107,12 +108,12 @@ export function openTrackerDialog(existing, onDone) {
     };
     if (existing) {
       store.updateTracker(existing.id, {
-        name, sendToAI: sendToggle.input.checked, aiCanUpdate: aiToggle.input.checked, config,
+        name, visible: visToggle.input.checked, sendToAI: sendToggle.input.checked, aiCanUpdate: aiToggle.input.checked, config,
       });
     } else {
       const t = store.addTracker(name, typeSelect.value, config);
       store.updateTracker(t.id, {
-        sendToAI: sendToggle.input.checked, aiCanUpdate: aiToggle.input.checked,
+        visible: visToggle.input.checked, sendToAI: sendToggle.input.checked, aiCanUpdate: aiToggle.input.checked,
       });
     }
     overlay.remove();

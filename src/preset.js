@@ -18,7 +18,7 @@ export function loadPresetDefinition(def) {
     return false;
   }
   s.trackers = def.trackers.map((t) => createTracker(t.name, t.type, {
-    unit: t.unit ?? "",
+    unit: t.unit ?? (t.name === "Temperature" ? "°F" : ""),
     genHint: t.prompt ?? "",
     min: t.min ?? null,
     max: t.max ?? 100,
