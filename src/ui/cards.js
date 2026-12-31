@@ -282,9 +282,14 @@ function renderTable(t, rerender) {
     }
 
     const name = editable(el("span", "chr-row-name"), row.name, (nv) => {
+      const oldName = row.name;
       const copy = structuredClone(v);
       if (nv.trim() === "") copy.rows.splice(ri, 1); else copy.rows[ri].name = nv;
-      store.setValue(t.id, copy); rerender();
+      store.setValue(t.id, copy);
+      // Character set is global: renames/removals apply to every table.
+      if (nv.trim() === "") store.propagateRemoveCharacter(t.id, oldName);
+      else if (nv !== oldName) store.propagateRenameCharacter(t.id, oldName, nv);
+      rerender();
     });
 
     const rowGen = el("button", "chr-icon chr-gen", "↻");
@@ -312,7 +317,9 @@ function renderTable(t, rerender) {
     del.addEventListener("click", () => {
       const copy = structuredClone(v);
       copy.rows.splice(ri, 1);
-      store.setValue(t.id, copy); rerender();
+      store.setValue(t.id, copy);
+      store.propagateRemoveCharacter(t.id, row.name);
+      rerender();
     });
 
     head.append(present, name, rowGen, rowAuto, del);
@@ -340,7 +347,10 @@ function renderTable(t, rerender) {
   actions.appendChild(addRow("+ character", (name) => {
     const copy = structuredClone(v);
     copy.rows.push({ name, present: true, fields: {} });
-    store.setValue(t.id, copy); rerender();
+    store.setValue(t.id, copy);
+    // Character set is global: a new character appears in every table.
+    store.propagateAddCharacter(t.id, name);
+    rerender();
   }));
   actions.appendChild(addRow("+ column", (col) => {
     store.updateTracker(t.id, { config: { columns: [...columns, { name: col, kind: "text" }] } });

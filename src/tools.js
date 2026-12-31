@@ -236,12 +236,13 @@ export function applyToolCall(t, args = {}) {
     case "table": {
       if (!Array.isArray(args.rows)) return false;
       const value = structuredClone(t.value ?? { rows: [] });
+      const newNames = [];
       // Partial: only rows supplied are touched; omitted rows keep
       // their values and presence.
       for (const r of args.rows) {
         if (!r || !r.name) continue;
         let row = value.rows.find((x) => x.name.toLowerCase() === String(r.name).toLowerCase());
-        if (!row) { row = { name: String(r.name), present: true, fields: {} }; value.rows.push(row); }
+        if (!row) { row = { name: String(r.name), present: true, fields: {} }; value.rows.push(row); newNames.push(String(r.name)); }
         if (r.present !== undefined) row.present = r.present !== false;
         row.fields ??= {};
         for (const col of columns) {
@@ -257,6 +258,8 @@ export function applyToolCall(t, args = {}) {
       }
       applyTablePostRules(t, value, columns);
       store.setValue(t.id, value);
+      // Character set is global: new characters appear in every table.
+      for (const n of newNames) store.propagateAddCharacter(t.id, n);
       return true;
     }
     default: return false;

@@ -103,6 +103,52 @@ export function persist() {
   emit("changed");
 }
 
+/** Character-based tables: every table tracker (rows are per-character).
+ *  The character set is global — a character must exist in every
+ *  table, never in some tables but not others. */
+function otherTables(exceptId) {
+  return trackers().filter((t) => t.type === "table" && t.id !== exceptId);
+}
+
+/** Copy a newly added character into every other character table. */
+export function propagateAddCharacter(sourceId, name) {
+  const trimmed = String(name ?? "").trim();
+  if (!trimmed) return;
+  for (const t of otherTables(sourceId)) {
+    const rows = t.value?.rows ?? [];
+    if (rows.some((r) => String(r?.name ?? "").toLowerCase() === trimmed.toLowerCase())) continue;
+    t.value ??= { rows: [] };
+    t.value.rows.push({ name: trimmed, present: true, fields: {} });
+  }
+  persist();
+}
+
+/** Remove a character from every other character table. */
+export function propagateRemoveCharacter(sourceId, name) {
+  const trimmed = String(name ?? "").trim();
+  if (!trimmed) return;
+  for (const t of otherTables(sourceId)) {
+    if (!Array.isArray(t.value?.rows)) continue;
+    t.value.rows = t.value.rows.filter(
+      (r) => String(r?.name ?? "").trim().toLowerCase() !== trimmed.toLowerCase());
+  }
+  persist();
+}
+
+/** Rename a character in every other character table. */
+export function propagateRenameCharacter(sourceId, oldName, newName) {
+  const oldTrim = String(oldName ?? "").trim();
+  const newTrim = String(newName ?? "").trim();
+  if (!oldTrim || !newTrim || oldTrim.toLowerCase() === newTrim.toLowerCase()) return;
+  for (const t of otherTables(sourceId)) {
+    if (!Array.isArray(t.value?.rows)) continue;
+    for (const r of t.value.rows) {
+      if (String(r?.name ?? "").trim().toLowerCase() === oldTrim.toLowerCase()) r.name = newTrim;
+    }
+  }
+  persist();
+}
+
 /* ---------- tracker operations ---------- */
 
 export function addTracker(name, type, config) {

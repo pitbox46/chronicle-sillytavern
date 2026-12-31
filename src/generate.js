@@ -355,6 +355,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         .map((n) => n.trim().replace(/^(and|&)\s+/i, ""))
         .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase() && !/^none$/i.test(n));
 
+      const newNames = [];
       if (names.length) {
         // Merge: never delete a row — mark missing ones absent, add new ones.
         for (const row of value.rows) {
@@ -363,6 +364,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         for (const n of names) {
           if (!value.rows.some((r) => r.name.toLowerCase() === n.toLowerCase())) {
             value.rows.push({ name: n, present: true, fields: {} });
+            newNames.push(n);
           }
           // Link to the Codex: everyone present has, by definition, been met.
           try { cx.ensurePerson(n, true); } catch (e) { console.error("[Chronicle] codex link:", e); }
@@ -378,6 +380,8 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       // Deterministic rules: periodic checks (ct-based) and off-screen ticks.
       applyTablePostRules(t, value, columns);
       store.setValue(t.id, value);
+      // Character set is global: discovered characters appear in every table.
+      for (const n of newNames) store.propagateAddCharacter(t.id, n);
       return true;
     }
     default:
