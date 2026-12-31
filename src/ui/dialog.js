@@ -102,9 +102,7 @@ export function openTrackerDialog(existing, onDone) {
       unit: unitInput.value.trim(),
       max: parseFloat(maxInput.value) || 100,
       keepLast: Math.max(0, parseInt(keepInput.value, 10) || 0),
-      columns: existing?.config?.columns
-        ?? (typeSelect.value === "table"
-            ? [] : []),
+      columns: existing?.config?.columns ?? [],
     };
     if (existing) {
       store.updateTracker(existing.id, {

@@ -11,6 +11,7 @@
  *   src/rules.js     — generic rule primitives (dice, periodic, aging…)
  *   src/preset.js    — JSON preset definitions (load/export)
  *   src/generate.js  — batch/per-field generation + rule enforcement
+ *   src/helpers.js   — pure helpers shared by generate.js and tools.js
  *   src/tools.js     — stealth tool registration (in-generation updates)
  *   src/inject.js    — briefing injection into the prompt
  *   src/briefing.js  — tracker/Codex briefing text

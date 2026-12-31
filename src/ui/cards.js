@@ -265,7 +265,7 @@ function renderTable(t, rerender) {
     const card = el("div", "chr-row-card" + (store.isPresent(row) ? "" : " chr-absent"));
     const head = el("div", "chr-row-head");
 
-    // Presence is defined ONLY in the roster (first table tracker);
+    // Presence is defined ONLY in the roster (Present Characters);
     // other tables show it derived, read-only.
     const isRoster = store.rosterTracker()?.id === t.id;
     const effectivePresent = store.isPresent(row);
