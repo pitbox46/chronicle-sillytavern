@@ -101,7 +101,7 @@ export function buildParameters(t) {
     case "percent": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} (0-100) — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "progress": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} amount — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "list":
-      if (r.aging) return { type: "object", properties: { bullet: { type: "string", description: `One new ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none` } }, required: [] };
+      if (r.aging) return { type: "object", properties: { bullet: { type: "string", description: `One NEW ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none. Existing bullets are immutable — code ages them automatically; never rewrite or re-weight them` } }, required: [] };
       // Partial: only additions/removals — omitted items keep their current values.
       return { type: "object", additionalProperties: false, properties: {
         add: { type: "array", items: { type: "string" }, description: `Only new ${t.name} items to add` },

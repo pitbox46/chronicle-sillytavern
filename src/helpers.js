@@ -232,7 +232,11 @@ export function addBullet(items, raw) {
 }
 
 /** Age + cap a bullet list (active/locked split by rules.cap).
- *  Dedups first, so pre-existing duplicates never survive an update. */
+ *  Dedups first, so pre-existing duplicates never survive an update.
+ *  IMMUTABLE while aging: existing bullets keep their description,
+ *  weight and locked flag — only age increments (locked bullets
+ *  stay frozen, via ageBullets). The model never rewrites them;
+ *  it only adds genuinely new bullets (see addBullet). */
 export function ageAndCapBullets(t, items) {
   const rules = t.config?.rules ?? {};
   debug("ageAndCapBullets", `tracker=${t.name} items=${items.length} rules=${JSON.stringify(rules)}`);

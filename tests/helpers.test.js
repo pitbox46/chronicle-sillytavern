@@ -33,6 +33,12 @@ describe("Chekhov bullet dedup", () => {
     const out = addBullet(["Mira's sword (w2, a3/10)"], "New hook (w2, a5/10)");
     assert.equal(out[1], "New hook (w2, a0/10)");
   });
+  it("aging preserves description, weight and locked — only age changes", () => {
+    const out = ageAndCapBullets(gun, ["Mira's sword (w3, a3/10) [LOCKED]", "Loose hook (w2, a8/10)"]);
+    assert.deepEqual(out, ["Loose hook (w2, a9/10)", "Mira's sword (w3, a3/10) [LOCKED]"]);
+    // Locked stays frozen; unlocked hits deleteAt (10) next age and drops.
+    assert.deepEqual(ageAndCapBullets(gun, out), ["Mira's sword (w3, a3/10) [LOCKED]"]);
+  });
   it("add then cap does not age twice", () => {
     const aged = ageAndCapBullets(gun, ["Mira's sword (w2, a3/10)"]);
     const out = dedupAndCapBullets(gun, addBullet(aged, "New hook (w1, a0/10)"));
