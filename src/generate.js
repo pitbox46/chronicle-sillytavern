@@ -9,7 +9,7 @@
  * and clamps them.
  */
 
-import { ctx, settingsRoot, withAgentBody } from "./ctx.js";
+import { ctx, settingsRoot, withAgentBody, subscribeOnce } from "./ctx.js";
 import { normCol, isTemperature } from "./schema.js";
 import {
   clean, cleanEdited, firstNumber, firstLine, currentLine, clampColumn,
@@ -598,16 +598,23 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     return `${i + 1}. ${toolName(t.name)} (${t.name})${cur ? ` — current: ${cur}` : ""}${hint}${inc}`;
   }).join("\n");
   // Context is limited to the last exchange plus current state.
-  // The prompt is framed as a System task (quietToLoud: false) so
-  // Generate does not append a character continuation header.
+  // Generate('normal') assembles the FULL chat history + system
+  // prompt + world info and only appends quiet_prompt at the end,
+  // so the tracker agent would see every earlier message despite
+  // this prompt's instructions. Rewrite the chat-completion prompt
+  // in place on CHAT_COMPLETION_PROMPT_READY (the same array
+  // prepareOpenAIMessages returns) to exactly: tracker prompt,
+  // last user, last assistant, current state. One-shot: the
+  // handler removes itself so tool follow-up generations keep
+  // their tool results. Text-completion APIs don't support tools
+  // (registerTools guards isToolCallingSupported), so quiet_prompt
+  // is only a fallback there.
   const lastChat = ctx().chat ?? [];
   const lastUser = [...lastChat].reverse().find((m) => m?.is_user && String(m.mes ?? "").trim());
   const lastAssistant = [...lastChat].reverse().find((m) => !m?.is_user && !m?.is_system && String(m.mes ?? "").trim());
-  const prompt =
+  const statePrompt =
     `<<END OF THE STORY — DO NOT CONTINUE IT>>\n\n` +
     `[Chronicle state update — a separate task, not a reply]\n\n` +
-    `Last user message:\n${lastUser?.mes ?? "(none)"}\n\n` +
-    `Last assistant message:\n${lastAssistant?.mes ?? "(none)"}\n\n` +
     `Current state:\n${lines}\n\n` +
     `Use only these three inputs (last user message, last assistant message, current state). ` +
     `Do not use earlier messages, and do not invent events, actions, or dialogue. ` +
@@ -619,8 +626,20 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
     `Code-only trackers (dice rolls, World Sim Event) are resolved by code after the batch — do not call them. ` +
     `Call all of the listed tools — a skipped tool leaves its tracker stale.`;
+  const batchMessages = [
+    { role: "system", content: genConfig().systemPrompt },
+    { role: "user", content: lastUser?.mes ?? "(none)" },
+    { role: "assistant", content: lastAssistant?.mes ?? "(none)" },
+    { role: "system", content: statePrompt },
+  ];
   onProgress(`tool batch · ${todo.length} tools`);
-  console.debug("[Chronicle] tool batch:\n" + prompt);
+  console.debug("[Chronicle] tool batch:\n" + JSON.stringify(batchMessages));
+  const unsubscribe = subscribeOnce("CHAT_COMPLETION_PROMPT_READY", (eventData) => {
+    unsubscribe();
+    if (Array.isArray(eventData?.chat)) {
+      eventData.chat.splice(0, eventData.chat.length, ...batchMessages);
+    }
+  });
   // The batch must stay "normal" so ST runs its tool calls; the
   // generated message is then removed so the agent never shows up
   // in the main chat (quiet would skip tool execution).
@@ -628,9 +647,11 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   try {
     // Agent call: own or inherited custom_include_body (thinking_budget_tokens
     // is defined in the body itself, not injected here).
-    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: prompt, quietToLoud: false, quietName: "System", depth: 1 }));
+    await withAgentBody(() => ctx().generate("normal", { quiet_prompt: statePrompt, quietToLoud: false, quietName: "System", depth: 1 }));
   } catch (err) {
     console.error("[Chronicle] tool batch failed:", err);
+  } finally {
+    unsubscribe();
   }
   const chat = ctx().chat ?? [];
   if (chat.length > beforeLen && chat[chat.length - 1]?.is_user === false) {

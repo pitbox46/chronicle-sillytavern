@@ -89,6 +89,17 @@ export function onEvent(name, handler) {
   c.eventSource?.on?.(key, handler);
 }
 
+/** Subscribe to an ST event and return an unsubscribe function.
+ *  Call the returned function to remove the listener (e.g. in a
+ *  finally block, or from inside the handler for one-shot use). */
+export function subscribeOnce(name, handler) {
+  const c = ctx();
+  const types = c.eventTypes ?? c.event_types ?? {};
+  const key = types[name] ?? name;
+  c.eventSource?.on?.(key, handler);
+  return () => c.eventSource?.removeListener?.(key, handler);
+}
+
 /**
  * Inject text into the prompt at IN_CHAT position, system role.
  * Wraps ST's setExtensionPrompt with defensive constant lookup:
