@@ -1,13 +1,16 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, prunePreserving, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, applyNotebookRules, normalizeNotebookEntries } from "../src/helpers.js";
+import { ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, prunePreserving, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, applyNotebookRules, normalizeNotebookEntries, parseBullet, unlockBullet, chekhovThreshold, evaluateChekhov } from "../src/helpers.js";
 
 const gun = {
   name: "Chekhov's Gun",
   config: {
     rules: {
+      chekhov: true,
       aging: { by: 1, deleteAt: 10, lockedFrozen: true },
       cap: { maxActive: 6, maxLocked: 4 },
+      firedMax: 3,
+      lockDeleteAt: 12,
     },
   },
 };
@@ -35,9 +38,9 @@ describe("Chekhov bullet dedup", () => {
   });
   it("aging preserves description, weight and locked — only age changes", () => {
     const out = ageAndCapBullets(gun, ["Mira's sword (w3, a3/10) [LOCKED]", "Loose hook (w2, a8/10)"]);
-    assert.deepEqual(out, ["Loose hook (w2, a9/10)", "Mira's sword (w3, a3/10) [LOCKED]"]);
-    // Locked stays frozen; unlocked hits deleteAt (10) next age and drops.
-    assert.deepEqual(ageAndCapBullets(gun, out), ["Mira's sword (w3, a3/10) [LOCKED]"]);
+    assert.deepEqual(out, ["Loose hook (w2, a9/10)", "Mira's sword (w3, a3/10) [LOCKED] (t1)"]);
+    // Locked stays frozen (age unchanged); unlocked hits deleteAt (10) next age and drops.
+    assert.deepEqual(ageAndCapBullets(gun, out), ["Mira's sword (w3, a3/10) [LOCKED] (t2)"]);
   });
   it("add then cap does not age twice", () => {
     const aged = ageAndCapBullets(gun, ["Mira's sword (w2, a3/10)"]);
@@ -90,5 +93,99 @@ describe("GM's Notebook pruning", () => {
     assert.ok(out.includes("[R] Reminder"));
     assert.ok(!out.includes("[T] Thread 0"));
     assert.ok(!out.includes("[T] Thread 1"));
+  });
+});
+
+describe("Chekhov formalization", () => {
+  it("parseBullet keeps dep, secret and lock fields", () => {
+    const b = parseBullet("Mira's sword (w3, a4/10) [dep: Mira] [secret] [LOCKED: TIME: 04:20 PM (t2)]");
+    assert.equal(b.weight, 3);
+    assert.equal(b.age, 4);
+    assert.equal(b.dep, "Mira");
+    assert.equal(b.secret, true);
+    assert.equal(b.locked, true);
+    assert.equal(b.lockType, "TIME");
+    assert.equal(b.lockTarget, "04:20 PM");
+    assert.equal(b.lockTurns, 2);
+  });
+  it("structured addBullet uses initial details only, age a0, ≤8 words", () => {
+    const out = addBullet([], {
+      desc: "Mira meets the stranger in the tavern tonight please keep this short",
+      w: 9, dep: "Mira", secret: true, locked: true, lockType: "CHAR", lockTarget: "Mira",
+    });
+    assert.equal(out.length, 1);
+    const b = parseBullet(out[0]);
+    assert.equal(b.text, "Mira meets the stranger in the tavern tonight");
+    assert.equal(b.weight, 3);
+    assert.equal(b.age, 0);
+    assert.equal(b.locked, true);
+    assert.equal(b.lockType, "CHAR");
+    assert.equal(b.lockTarget, "Mira");
+    assert.equal(b.lockTurns, 0);
+  });
+  it("locked bullets expire after lockDeleteAt turns, age stays frozen", () => {
+    let items = ["Locked hook (w2, a3/10) [LOCKED: CHAR: Mira (t11)]"];
+    const out = ageAndCapBullets(gun, items);
+    assert.deepEqual(out, []);
+  });
+  it("fired bullets are capped to last 3 and pass through aging", () => {
+    const items = [
+      "FIRED: Old one (w1, a4/10)",
+      "FIRED: Second one (w1, a4/10)",
+      "FIRED: Third one (w1, a4/10)",
+      "FIRED: Fourth one (w1, a4/10)",
+    ];
+    const out = ageAndCapBullets(gun, items);
+    assert.equal(out.length, 3);
+    assert.ok(out[0].startsWith("FIRED: Second one"));
+  });
+  it("unlockBullet unlocks TIME/CHAR/CROWD when conditions are met", () => {
+    const ctx = { nowMinutes: 980, presentNames: new Set(["mira", "bob", "carol"]), locationName: "Tavern" }; // 04:20 PM
+    const time = parseBullet("Deadline hook (w2, a3/10) [LOCKED: TIME: 04:20 PM]");
+    assert.equal(unlockBullet(time, ctx).locked, false);
+    const char = parseBullet("Mira hook (w2, a3/10) [LOCKED: CHAR: Mira]");
+    assert.equal(unlockBullet(char, ctx).locked, false);
+    const crowd = parseBullet("Crowd hook (w2, a3/10) [LOCKED: CROWD: none]");
+    assert.equal(unlockBullet(crowd, ctx).locked, false);
+    const state = parseBullet("State hook (w2, a3/10) [LOCKED: STATE: calm]");
+    assert.equal(unlockBullet(state, ctx).locked, true);
+  });
+  it("threshold is base minus age, minus present/location, minus urgency", () => {
+    const ctx = { nowMinutes: 260, presentNames: new Set(["mira"]), locationName: "Tavern" };
+    // w3 base 8, age 4 → 4; present "Mira" → 3; location "Tavern" → 2.
+    assert.equal(chekhovThreshold(parseBullet("Mira in Tavern (w3, a4/10)"), ctx), 2);
+    // w1 base 18, age 0 → 18.
+    assert.equal(chekhovThreshold(parseBullet("Far hook (w1, a0/10)"), ctx), 18);
+  });
+  it("evaluateChekhov fires at age >= 4, jams on Nat 1, keeps last 3 fired", () => {
+    const ctx = { nowMinutes: 260, presentNames: new Set(), locationName: "" };
+    const res = evaluateChekhov(gun, [
+      "Young hook (w1, a3/10)",
+      "Old hook (w3, a4/10)",
+      "Jam hook (w3, a4/10)",
+    ], ctx, [20, 1, 10]); // seeds go only to age>=4 bullets: Old=20 fires, Jam=1 jams
+    assert.ok(res.items.some((i) => i.startsWith("FIRED: Old hook")));
+    assert.equal(res.jammed[0], "Jam hook");
+    assert.ok(!res.items.some((i) => parseBullet(i).text === "Jam hook"));
+    assert.ok(res.items.some((i) => i.startsWith("Young hook")));
+  });
+  it("Nat 20 with ≥2 fires grants −4 to remaining eligible", () => {
+    const ctx = { nowMinutes: 260, presentNames: new Set(), locationName: "" };
+    const res = evaluateChekhov(gun, [
+      "First hook (w3, a4/10)",
+      "Second hook (w3, a4/10)",
+      "Third hook (w3, a4/10)",
+    ], ctx, [20, 10, 3]); // thresholds: 8−4=4; 3 < 4 but ≥ 4−4=0 → fires in −4 pass
+    assert.equal(res.items.filter((i) => i.startsWith("FIRED:")).length, 3);
+  });
+  it("Nat 1 with ≥2 fires flags calamity on fired entries", () => {
+    const ctx = { nowMinutes: 260, presentNames: new Set(), locationName: "" };
+    const res = evaluateChekhov(gun, [
+      "First hook (w3, a4/10)",
+      "Second hook (w3, a4/10)",
+      "Jam hook (w3, a4/10)",
+    ], ctx, [20, 10, 1]);
+    assert.equal(res.calamity, true);
+    assert.ok(res.items.some((i) => i.includes("[CALAMITY]")));
   });
 });

@@ -13,7 +13,7 @@ import { ctx, settingsRoot, withAgentBody, subscribeOnce } from "./ctx.js";
 import { normCol, isTemperature } from "./schema.js";
 import {
   clean, cleanEdited, firstNumber, firstLine, currentLine, clampColumn,
-  applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, sceneCounts,
+  applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, isChekhov, evaluateChekhov, sceneCounts,
   orderedTrackers, toolName, currentSummary,
 } from "./helpers.js";
 import * as cx from "./codex.js";
@@ -298,21 +298,24 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       // Aging/cap lists (e.g. Chekhov bullets): code ages and caps,
       // the LLM only adds a new entry.
       if (t.config?.rules?.aging) {
+        // Code ages once; the LLM only supplies ONE new bullet's
+        // initial details (desc/w/dep/secret/lock) or a removal.
+        // Code then unlocks eligible locks and rolls to fire.
         const aged = ageAndCapBullets(t, t.value ?? []);
-        store.setValue(t.id, aged);
         const v = await askValue(
           `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, or reply "remove: <desc>" if a bullet is no longer relevant, otherwise reply none.`,
-          trackerHint(t,'Reply with one bullet in the format [desc] (w1-3, a0/10) only, or "remove: <desc>" for a stale bullet, or the word none. Existing bullets are immutable — do not rewrite, re-weight, or re-age them; only add a genuinely new hook or remove a stale one.'));
+          trackerHint(t,'Reply with ONE line of initial details only: [desc ≤8 words] (w1-3, a0/10) [dep: prereq] [secret] [LOCKED: TYPE: target] — or "remove: <desc>" for a stale bullet, or the word none. Existing bullets are immutable — do not rewrite, re-weight, or re-age them; code owns age, unlocking, and firing.'));
+        let current = aged;
         if (v && !/^none$/i.test(v.trim())) {
           const raw = firstLine(v).trim();
           if (/^remove:\s*(.+)$/i.test(raw)) {
-            store.setValue(t.id, removeBullet(aged, raw.replace(/^remove:\s*/i, "")));
+            current = removeBullet(current, raw.replace(/^remove:\s*/i, ""));
           } else {
-            // Age once (already applied above); addBullet starts the new
-            // bullet at a0 and drops duplicates — cap only, no second aging.
-            store.setValue(t.id, dedupAndCapBullets(t, addBullet(aged, raw)));
+            current = dedupAndCapBullets(t, addBullet(current, raw));
           }
         }
+        if (isChekhov(t)) current = evaluateChekhov(t, current).items;
+        store.setValue(t.id, current);
         return true;
       }
       const items = (t.value ?? []).join(", ") || "(empty)";

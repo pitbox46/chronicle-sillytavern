@@ -182,12 +182,22 @@ export function applyDelta(row, field, delta, via, rules = {}) {
 
 /* ---------- Aging / caps (list bullets) ---------- */
 
-/** Age bullets by `by`; delete unlocked at age >= deleteAt. Locked stay frozen. */
-export function ageBullets(bullets, { by = 1, deleteAt = 10, lockedFrozen = true } = {}) {
-  debug("ageBullets", `${bullets.length} bullets, by=${by} deleteAt=${deleteAt}`);
+/** Age bullets by `by`; delete unlocked at age >= deleteAt. Locked stay
+ *  frozen (age unchanged) but count lockTurns and are deleted after
+ *  `lockDeleteAt` turns. Fired bullets pass through unchanged. */
+export function ageBullets(bullets, { by = 1, deleteAt = 10, lockedFrozen = true, lockDeleteAt = 12 } = {}) {
+  debug("ageBullets", `${bullets.length} bullets, by=${by} deleteAt=${deleteAt} lockDeleteAt=${lockDeleteAt}`);
   return bullets
-    .map((b) => (b.locked && lockedFrozen ? b : { ...b, age: (Number(b.age) || 0) + by }))
-    .filter((b) => b.locked || (Number(b.age) || 0) < deleteAt);
+    .map((b) => {
+      if (b.fired) return b;
+      if (b.locked && lockedFrozen) return { ...b, lockTurns: (Number(b.lockTurns) || 0) + 1 };
+      return { ...b, age: (Number(b.age) || 0) + by };
+    })
+    .filter((b) => {
+      if (b.fired) return true;
+      if (b.locked && lockedFrozen) return (Number(b.lockTurns) || 0) < lockDeleteAt;
+      return (Number(b.age) || 0) < deleteAt;
+    });
 }
 
 /** Keep only the last `max` items (array order = oldest first). */

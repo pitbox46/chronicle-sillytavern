@@ -16,7 +16,7 @@ import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, toolName } from "./helpers.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, isChekhov, evaluateChekhov, toolName } from "./helpers.js";
 import { emit } from "./bus.js";
 import { debug } from "./log.js";
 
@@ -101,6 +101,16 @@ export function buildParameters(t) {
     case "percent": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} (0-100) — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "progress": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} amount — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "list":
+      if (r.aging && isChekhov(t)) return { type: "object", properties: {
+        desc: { type: "string", description: `ONE new ${t.name} bullet description (≤8 words) — initial details only. Code owns age (a0), aging, unlocking, and firing.` },
+        w: { type: "integer", minimum: 1, maximum: 3, description: "Bullet weight 1-3" },
+        dep: { type: "string", description: "Optional prereq (e.g. a character or place) the bullet depends on" },
+        secret: { type: "boolean", description: "True if the bullet is a secret" },
+        locked: { type: "boolean", description: "True if the bullet is locked until its condition is met" },
+        lockType: { type: "string", enum: ["TIME", "CHAR", "STATE", "DEP", "CROWD", "CONDITION", "CONTRADICTION"], description: "Lock type (TIME/CHAR/STATE/DEP/CROWD/CONDITION/CONTRADICTION)" },
+        lockTarget: { type: "string", description: "Lock target: HH:MM for TIME, character name for CHAR/CROWD, or the condition for others" },
+        remove: { type: "array", items: { type: "string" }, description: `Descriptions of stale ${t.name} bullets to remove (exact description only). Existing bullets are never rewritten.` },
+      }, required: [] };
       if (r.aging) return { type: "object", properties: {
         bullet: { type: "string", description: `One NEW ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none. Existing bullets are immutable — code ages them automatically; never rewrite or re-weight them` },
         remove: { type: "array", items: { type: "string" }, description: `Descriptions of stale ${t.name} bullets to remove (exact description only). Code matches by normalized description; existing bullets are never rewritten.` },
@@ -210,15 +220,24 @@ export function applyToolCall(t, args = {}) {
     }
     case "list": {
       if (r.aging) {
-        // Age once; remove stale bullets, then addBullet starts the new
-        // bullet at a0 and drops duplicates — cap only, no second aging.
+        // Age once; remove stale bullets, add ONE new bullet (a0),
+        // then code unlocks eligible locks and rolls to fire.
         let current = ageAndCapBullets(t, t.value ?? []);
         for (const rem of (Array.isArray(args.remove) ? args.remove : []).map((i) => String(i).trim()).filter(Boolean)) {
           current = removeBullet(current, rem);
         }
-        const bullet = typeof args.bullet === "string" ? args.bullet.trim() : "";
-        store.setValue(t.id, bullet && !/^none$/i.test(bullet)
-          ? dedupAndCapBullets(t, addBullet(current, bullet)) : current);
+        if (isChekhov(t)) {
+          const hasNew = typeof args.desc === "string" && args.desc.trim() && !/^none$/i.test(args.desc.trim());
+          if (hasNew) current = dedupAndCapBullets(t, addBullet(current, {
+            desc: args.desc, w: args.w, dep: args.dep, secret: args.secret,
+            locked: args.locked, lockType: args.lockType, lockTarget: args.lockTarget,
+          }));
+          current = evaluateChekhov(t, current).items;
+        } else {
+          const bullet = typeof args.bullet === "string" ? args.bullet.trim() : "";
+          if (bullet && !/^none$/i.test(bullet)) current = dedupAndCapBullets(t, addBullet(current, bullet));
+        }
+        store.setValue(t.id, current);
         return true;
       }
       // Partial: merge only the reported changes; untouched items stay.

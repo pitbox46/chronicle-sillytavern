@@ -210,7 +210,9 @@ export function setValue(id, value) {
   t.value = value;
 
   // Lists with a keepLast limit trim from the front (oldest out).
-  if (t.type === "list" && t.config.keepLast > 0 && Array.isArray(value)) {
+  // Chekhov lists are capped by code (6 active + 4 locked + 3 fired),
+  // not by keepLast, so fired bullets are never trimmed away here.
+  if (t.type === "list" && t.config.keepLast > 0 && Array.isArray(value) && !t.config.rules?.chekhov && !/chekhov/i.test(String(t.name ?? ""))) {
     t.value = value.slice(-t.config.keepLast);
   }
   persist();

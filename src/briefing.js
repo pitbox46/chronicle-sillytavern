@@ -11,6 +11,7 @@ import { currentLocation, locationPath, people, sections, entryTree, meta, locat
 import { ctx, settingsRoot } from "./ctx.js";
 import { normCol } from "./schema.js";
 import { debug, error } from "./log.js";
+import { parseBullet, isChekhov } from "./helpers.js";
 
 export const DEFAULT_HEADER =
   "Current scene state (authoritative — keep the story consistent with it):";
@@ -52,6 +53,18 @@ function line(t) {
     case "list": {
       const items = (t.value ?? []).filter((i) => !isEmpty(i));
       if (!items.length) return null;
+      if (isChekhov(t)) {
+        const parsed = items.map(parseBullet);
+        const active = parsed.filter((b) => !b.fired && !b.locked).map((b) => b.text);
+        const locked = parsed.filter((b) => !b.fired && b.locked).map((b) => b.text);
+        const fired = parsed.filter((b) => b.fired).map((b) => b.calamity ? `${b.text} [CALAMITY]` : b.text);
+        if (!active.length && !locked.length && !fired.length) return null;
+        const parts = [];
+        if (active.length) parts.push(`Active: ${active.join(" | ") || "None"}`);
+        if (locked.length) parts.push(`Locked: ${locked.join(" | ") || "None"}`);
+        if (fired.length) parts.push(`Fired: ${fired.join(" | ") || "None"}`);
+        return `${lineName(t)}:\n${parts.join("\n")}`;
+      }
       return `${lineName(t)}: ${items.join(", ")}`;
     }
     case "stats": {
