@@ -16,7 +16,7 @@ import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, toolName } from "./helpers.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, prunePreserving, toolName } from "./helpers.js";
 import { emit } from "./bus.js";
 import { debug } from "./log.js";
 
@@ -203,9 +203,12 @@ export function applyToolCall(t, args = {}) {
     }
     case "list": {
       if (r.aging) {
+        // Age once; addBullet starts the new bullet at a0 and drops
+        // duplicates — cap only, no second aging (mirrors Agenda's tick).
         const aged = ageAndCapBullets(t, t.value ?? []);
         const bullet = typeof args.bullet === "string" ? args.bullet.trim() : "";
-        store.setValue(t.id, bullet && !/^none$/i.test(bullet) ? ageAndCapBullets(t, [...aged, bullet]) : aged);
+        store.setValue(t.id, bullet && !/^none$/i.test(bullet)
+          ? dedupAndCapBullets(t, addBullet(aged, bullet)) : aged);
         return true;
       }
       // Partial: merge only the reported changes; untouched items stay.

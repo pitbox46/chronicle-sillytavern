@@ -176,18 +176,69 @@ function serializeBullet(b) {
   return `${b.text} (w${b.weight}, a${b.age}/10)${suffix}`;
 }
 
-/** Age + cap a bullet list (active/locked split by rules.cap). */
+/** Normalized identity of a bullet: its description only, lowercased
+ *  with punctuation/whitespace collapsed — so "Mira's sword" and
+ *  "Mira's sword." (or w/a variants) count as the same gun. */
+export function normalizeBulletKey(text) {
+  return String(text ?? "").toLowerCase().replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+/** Keep the first bullet per normalized description, dropping later
+ *  near-duplicates (same description, different w/a values). */
+export function dedupBulletObjects(bullets) {
+  const seen = new Set();
+  const kept = [];
+  for (const b of bullets) {
+    const key = normalizeBulletKey(b.text);
+    if (!key) continue;
+    if (seen.has(key)) { debug("dedupBulletObjects", `dropped duplicate: ${JSON.stringify(b.text)}`); continue; }
+    seen.add(key);
+    kept.push(b);
+  }
+  return kept;
+}
+
+/** Cap a bullet list (active/locked split by rules.cap) WITHOUT aging. */
+export function capBullets(t, bullets) {
+  const cap = t.config?.rules?.cap;
+  if (!cap) return bullets.map(serializeBullet);
+  const active = bullets.filter((b) => !b.locked);
+  const locked = bullets.filter((b) => b.locked);
+  return [...capList(active, cap.maxActive ?? 6).map(serializeBullet),
+          ...capList(locked, cap.maxLocked ?? 4).map(serializeBullet)];
+}
+
+/** Dedup + cap a list of bullet strings, WITHOUT aging. Used after
+ *  aging has already been applied once, so a newly added bullet
+ *  does not get aged a second time. */
+export function dedupAndCapBullets(t, items) {
+  debug("dedupAndCapBullets", `tracker=${t.name} items=${items.length}`);
+  return capBullets(t, dedupBulletObjects(items.map(parseBullet)));
+}
+
+/** Add ONE bullet to a list of bullet strings. New bullets start at
+ *  age 0 (the model reports w, code owns age — like Agenda's tick).
+ *  A bullet whose description already exists is ignored — no duplicate. */
+export function addBullet(items, raw) {
+  const parsed = parseBullet(raw);
+  if (!parsed.text) return items;
+  const key = normalizeBulletKey(parsed.text);
+  if (items.some((i) => normalizeBulletKey(parseBullet(i).text) === key)) {
+    debug("addBullet", `duplicate ignored: ${JSON.stringify(parsed.text)}`);
+    return items;
+  }
+  debug("addBullet", `added: ${JSON.stringify(parsed.text)} (w${parsed.weight}, a0)`);
+  return [...items, serializeBullet({ ...parsed, age: 0, weight: Math.min(3, Math.max(1, Number(parsed.weight) || 1)) })];
+}
+
+/** Age + cap a bullet list (active/locked split by rules.cap).
+ *  Dedups first, so pre-existing duplicates never survive an update. */
 export function ageAndCapBullets(t, items) {
   const rules = t.config?.rules ?? {};
   debug("ageAndCapBullets", `tracker=${t.name} items=${items.length} rules=${JSON.stringify(rules)}`);
-  const bullets = items.map(parseBullet);
-  const aged = ageBullets(bullets, rules.aging ?? { by: 1, deleteAt: 10, lockedFrozen: true });
-  const cap = rules.cap;
-  if (!cap) return aged.map(serializeBullet);
-  const active = aged.filter((b) => !b.locked);
-  const locked = aged.filter((b) => b.locked);
-  return [...capList(active, cap.maxActive ?? 6).map(serializeBullet),
-          ...capList(locked, cap.maxLocked ?? 4).map(serializeBullet)];
+  const aged = ageBullets(dedupBulletObjects(items.map(parseBullet)),
+    rules.aging ?? { by: 1, deleteAt: 10, lockedFrozen: true });
+  return capBullets(t, aged);
 }
 
 /** Prune a list to max entries, preserving items with the given prefix. */

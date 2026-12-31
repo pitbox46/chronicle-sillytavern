@@ -13,7 +13,7 @@ import { ctx, settingsRoot, withAgentBody, subscribeOnce } from "./ctx.js";
 import { normCol, isTemperature } from "./schema.js";
 import {
   clean, cleanEdited, firstNumber, firstLine, currentLine, clampColumn,
-  applyTablePostRules, ageAndCapBullets, prunePreserving, sceneCounts,
+  applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, prunePreserving, sceneCounts,
   orderedTrackers, toolName, currentSummary,
 } from "./helpers.js";
 import * as cx from "./codex.js";
@@ -302,10 +302,11 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         store.setValue(t.id, aged);
         const v = await askValue(
           `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none."));
+          trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none. Do not duplicate an existing bullet — only a genuinely new hook."));
         if (v && !/^none$/i.test(v.trim())) {
-          const updated = [...aged, firstLine(v).trim()];
-          store.setValue(t.id, ageAndCapBullets(t, updated));
+          // Age once (already applied above); addBullet starts the new
+          // bullet at a0 and drops duplicates — cap only, no second aging.
+          store.setValue(t.id, dedupAndCapBullets(t, addBullet(aged, firstLine(v).trim())));
         }
         return true;
       }
