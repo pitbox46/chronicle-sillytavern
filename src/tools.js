@@ -16,7 +16,7 @@ import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, toolName } from "./helpers.js";
 import { emit } from "./bus.js";
 
 /** Whether any Chronicle tool was invoked since the last reset,
@@ -32,10 +32,6 @@ export function toolCountThisTurn() { return toolCount; }
  *  the trackers the model skipped, instead of re-running everything. */
 export function invokedTrackerIds() { return invokedIds; }
 
-/** Slug for a tracker name -> tool name. */
-export function toolName(t) {
-  return "chronicle_" + String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
-}
 
 /** The ticked column (e.g. Agenda Step) is code-only: never asked from the model. */
 function isTickedColumn(t, col) {
