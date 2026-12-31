@@ -634,16 +634,29 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   ];
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + JSON.stringify(batchMessages));
+  let rewritten = false;
   const unsubscribe = subscribeOnce("CHAT_COMPLETION_PROMPT_READY", (eventData) => {
     unsubscribe();
     if (Array.isArray(eventData?.chat)) {
+      const before = eventData.chat.length;
       eventData.chat.splice(0, eventData.chat.length, ...batchMessages);
+      rewritten = true;
+      console.debug(`[Chronicle] batch prompt rewritten: ${before} -> ${eventData.chat.length} messages`);
     }
   });
+  // Belt-and-braces: truncate the chat itself to the last exchange
+  // during the batch, so every prompt-assembly path (text APIs
+  // via getCombinedPrompt, chat APIs via populateChatHistory)
+  // sees only it. Restored in the finally block below.
+  const chatRef = ctx().chat ?? [];
+  const savedChat = [...chatRef];
+  const exchange = [];
+  if (lastUser) exchange.push(lastUser);
+  if (lastAssistant) exchange.push(lastAssistant);
+  if (chatRef.length > exchange.length) chatRef.splice(0, chatRef.length, ...exchange);
   // The batch must stay "normal" so ST runs its tool calls; the
   // generated message is then removed so the agent never shows up
   // in the main chat (quiet would skip tool execution).
-  const beforeLen = (ctx().chat ?? []).length;
   try {
     // Agent call: own or inherited custom_include_body (thinking_budget_tokens
     // is defined in the body itself, not injected here).
@@ -652,11 +665,12 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     console.error("[Chronicle] tool batch failed:", err);
   } finally {
     unsubscribe();
-  }
-  const chat = ctx().chat ?? [];
-  if (chat.length > beforeLen && chat[chat.length - 1]?.is_user === false) {
-    await ctx().deleteLastMessage?.();
+    // Always restore: the generated batch message appended during
+    // the truncated window must be dropped, not just when the
+    // lengths happen to differ.
+    chatRef.splice(0, chatRef.length, ...savedChat);
     await ctx().saveChat?.();
+    console.debug(`[Chronicle] chat restored after tool batch; prompt rewritten: ${rewritten}`);
   }
   // Code-only trackers (dice, World Sim Event) resolve in code.
   resolveCodeOnly(onProgress);
