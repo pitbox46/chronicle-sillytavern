@@ -422,6 +422,15 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         store.setValue(t.id, event);
         return true;
       }
+      if (name === "Temperature") {
+        onProgress(name);
+        const v = await askValue(
+          currentLine(name, t.value),
+          trackerHint(t, `Reply with a single number only — temperature in °F, no unit symbol (e.g. 72).`));
+        const n = Number(firstNumber(v, NaN));
+        if (Number.isFinite(n)) store.setValue(t.id, String(n));
+        return Number.isFinite(n);
+      }
       onProgress(name);
       const v = await askValue(
         currentLine(name, t.value),

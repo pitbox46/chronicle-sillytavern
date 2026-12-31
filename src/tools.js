@@ -83,7 +83,13 @@ export function buildParameters(t) {
     return { type: "object", additionalProperties: false, properties: { delta }, required: ["delta"] };
   }
   switch (t.type) {
-    case "text": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name}` } }, required: ["value"] };
+    case "text":
+      // Temperature is numeric-only: a plain number in °F, no unit symbol.
+      if (t.name === "Temperature") {
+        return { type: "object", additionalProperties: false, properties: {
+          value: { type: "integer", description: `Temperature in °F — number only, no unit symbol (e.g. 72)` } }, required: ["value"] };
+      }
+      return { type: "object", properties: { value: { type: "string", description: `Current ${t.name}` } }, required: ["value"] };
     case "note": return { type: "object", properties: { value: { type: "string", description: `Current ${t.name} (1-3 short sentences)` } }, required: ["value"] };
     case "number":
       if (r.dice) return { type: "object", properties: {}, required: [] };
@@ -151,6 +157,13 @@ export function applyToolCall(t, args = {}) {
 
   switch (t.type) {
     case "text": {
+      if (t.name === "Temperature") {
+        // Strictly numeric: accept a number or a numeric string,
+        // strip any trailing °F, and store the plain number.
+        const n = Number(String(args.value ?? "").trim().replace(/°F$/, ""));
+        if (Number.isFinite(n)) store.setValue(t.id, String(n));
+        return true;
+      }
       if (typeof args.value === "string" && args.value.trim()) store.setValue(t.id, args.value.trim().split("\n")[0].trim());
       return true;
     }
