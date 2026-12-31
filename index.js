@@ -59,6 +59,12 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
   // GENERATION_STARTED increments past — so no guard is needed there.
   let batchSeq = -1;
   let batchPending = false;
+  // batchActive: true while a tool batch is running. MESSAGE_RECEIVED
+  // fires for the batch's own follow-up generations (tool recursion
+  // increments generationSeq without batchPending), so without this
+  // guard the batch re-triggers itself and the writer's message is
+  // dropped from the chat window.
+  let batchActive = false;
   onEvent("GENERATION_STARTED", () => {
     refreshInjection(); justGenerated = true; generationSeq++; resetToolsUsed();
     if (batchPending) { batchSeq = generationSeq; batchPending = false; }
@@ -71,6 +77,7 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
   onEvent("MESSAGE_RECEIVED", () => {
     const root = settingsRoot();
     if (!(root.enabled ?? true) || !root.gen?.autoUpdate) return;
+    if (batchActive) return; // inside a tool batch — not a real reply
     // Only a freshly generated reply — never the opening greeting on chat load.
     if (!justGenerated) return;
     justGenerated = false;
@@ -94,7 +101,9 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
       await editMessage((label) => emit("gen-progress", label));
       if (!needBatch) return; // all invoked
       batchPending = true;
+      batchActive = true;
       await runToolBatch((label) => emit("gen-progress", label), true, invoked);
+      batchActive = false;
     });
   });
 

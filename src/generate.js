@@ -648,16 +648,13 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
       console.debug(`[Chronicle] batch prompt rewritten: ${before} -> ${eventData.chat.length} messages`);
     }
   });
-  // Belt-and-braces: truncate the chat itself to the last exchange
-  // during the batch, so every prompt-assembly path (text APIs
-  // via getCombinedPrompt, chat APIs via populateChatHistory)
-  // sees only it. Restored in the finally block below.
+  // Snapshot the chat so the batch's appended message(s) can be
+  // dropped afterwards. Do NOT truncate the chat itself: the
+  // CHAT_COMPLETION_PROMPT_READY rewrite above already limits
+  // the prompt, and truncating removes the writer's message from
+  // the live chat (and from any save that runs during the window).
   const chatRef = ctx().chat ?? [];
   const savedChat = [...chatRef];
-  const exchange = [];
-  if (lastUser) exchange.push(lastUser);
-  if (lastAssistant) exchange.push(lastAssistant);
-  if (chatRef.length > exchange.length) chatRef.splice(0, chatRef.length, ...exchange);
   // The batch must stay "normal" so ST runs its tool calls; the
   // generated message is then removed so the agent never shows up
   // in the main chat (quiet would skip tool execution).
