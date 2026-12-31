@@ -37,6 +37,12 @@ export function toolName(t) {
   return "chronicle_" + String(t.name).toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "");
 }
 
+/** The ticked column (e.g. Agenda Step) is code-only: never asked from the model. */
+function isTickedColumn(t, col) {
+  const tick = t.config?.rules?.tick;
+  return !!tick && col.name === (tick.field ?? "Step");
+}
+
 /** A typed parameter spec for one column. */
 function columnParam(col) {
   if (col.kind === "int" || col.kind === "percent") {
@@ -89,12 +95,19 @@ export function buildParameters(t) {
     case "progress": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} amount — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "list":
       if (r.aging) return { type: "object", properties: { bullet: { type: "string", description: `One new ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none` } }, required: [] };
-      return { type: "object", properties: { items: { type: "array", items: { type: "string" }, description: `Updated ${t.name} items` } }, required: ["items"] };
-    case "stats": return { type: "object", properties: { values: { type: "array", items: { type: "object", properties: { name: { type: "string" }, value: { type: "integer" } }, required: ["name", "value"] }, description: `Updated ${t.name} values` } }, required: ["values"] };
+      // Partial: only additions/removals — omitted items keep their current values.
+      return { type: "object", additionalProperties: false, properties: {
+        add: { type: "array", items: { type: "string" }, description: `Only new ${t.name} items to add` },
+        remove: { type: "array", items: { type: "string" }, description: `Only ${t.name} items to remove` },
+      }, required: [] };
+    case "stats": return { type: "object", properties: { values: { type: "array", items: { type: "object", properties: { name: { type: "string" }, value: { type: "integer" } }, required: ["name", "value"] }, description: `Only changed ${t.name} entries — omitted entries keep their current values` } }, required: ["values"] };
     case "table": {
       const props = { name: { type: "string", description: "Character name" }, present: { type: "boolean", description: "Physically present in the current scene" } };
-      for (const col of (t.config.columns ?? []).map(normCol)) props[col.name] = columnParam(col);
-      return { type: "object", properties: { rows: { type: "array", items: { type: "object", properties: props, required: ["name"] }, description: `Rows for ${t.name} — include every character present` } }, required: ["rows"] };
+      for (const col of (t.config.columns ?? []).map(normCol)) {
+        if (col.onlyVia || isTickedColumn(t, col)) continue; // code-only columns
+        props[col.name] = columnParam(col);
+      }
+      return { type: "object", properties: { rows: { type: "array", items: { type: "object", properties: props, required: ["name"] }, description: `Only rows that changed — omitted rows keep their current values and presence` } }, required: ["rows"] };
     }
     default: return { type: "object", properties: {}, required: [] };
   }
@@ -179,7 +192,20 @@ export function applyToolCall(t, args = {}) {
         store.setValue(t.id, bullet && !/^none$/i.test(bullet) ? ageAndCapBullets(t, [...aged, bullet]) : aged);
         return true;
       }
-      if (Array.isArray(args.items)) {
+      // Partial: merge only the reported changes; untouched items stay.
+      if (Array.isArray(args.add) || Array.isArray(args.remove)) {
+        let items = [...(t.value ?? [])];
+        for (const rem of (args.remove ?? []).map((i) => String(i).trim()).filter(Boolean)) {
+          items = items.filter((x) => String(x).trim() !== rem);
+        }
+        for (const add of (args.add ?? []).map((i) => String(i).trim()).filter(Boolean)) {
+          if (!items.some((x) => String(x).trim() === add)) items.push(add);
+        }
+        const nb = r.notebook;
+        if (nb) items = prunePreserving(items, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
+        store.setValue(t.id, items);
+      } else if (Array.isArray(args.items)) {
+        // Legacy full-array fallback (initial set only).
         let items = args.items.map((i) => String(i).trim()).filter(Boolean);
         const nb = r.notebook;
         if (nb) items = prunePreserving(items, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
@@ -201,15 +227,16 @@ export function applyToolCall(t, args = {}) {
     case "table": {
       if (!Array.isArray(args.rows)) return false;
       const value = structuredClone(t.value ?? { rows: [] });
-      for (const row of value.rows) row.present = args.rows.some((r) => String(r.name).toLowerCase() === row.name.toLowerCase());
+      // Partial: only rows supplied are touched; omitted rows keep
+      // their values and presence.
       for (const r of args.rows) {
         if (!r || !r.name) continue;
         let row = value.rows.find((x) => x.name.toLowerCase() === String(r.name).toLowerCase());
         if (!row) { row = { name: String(r.name), present: true, fields: {} }; value.rows.push(row); }
-        row.present = r.present !== false;
+        if (r.present !== undefined) row.present = r.present !== false;
         row.fields ??= {};
         for (const col of columns) {
-          if (col.onlyVia) continue;
+          if (col.onlyVia || isTickedColumn(t, col)) continue;
           const v = r[col.name];
           if (v === undefined || v === null) continue;
           if (col.kind === "int" || col.kind === "percent") {

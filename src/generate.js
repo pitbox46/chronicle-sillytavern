@@ -183,7 +183,7 @@ export function applyTablePostRules(t, value, columns) {
     const ticked = tickRow(t, row);
     if (ticked !== row) {
       row.fields ??= {};
-      if (ticked.step !== undefined) row.fields.Step = ticked.step;
+      if (ticked.step !== undefined) row.fields[t.config.rules.tick.field ?? "Step"] = ticked.step;
     }
     if (t.config?.rules?.periodic?.length) {
       const fields = row.fields ?? {};
@@ -317,12 +317,17 @@ function applyPeriodicRules(t, row, columns) {
   return r;
 }
 
-/** Tick a table row's Step when the tracker declares a tick rule. */
+/** Tick a table row's Step when the tracker declares a tick rule.
+ *  Code owns Step: +by each turn, reset to 0 when it reaches Max
+ *  (the task is complete — the model then inputs the next task). */
 function tickRow(t, row) {
   const tick = t.config?.rules?.tick;
   if (!tick) return row;
   if (tick.offScreenOnly && row.present !== false) return row;
-  return { ...row, step: (Number(row.fields?.Step) || 0) + (tick.by ?? 1) };
+  const field = tick.field ?? "Step";
+  const step = (Number(row.fields?.[field]) || 0) + (tick.by ?? 1);
+  const max = tick.max ?? row.fields?.Max ?? Number.MAX_SAFE_INTEGER;
+  return { ...row, step: step >= max ? 0 : step };
 }
 
 /** Parse a bullet string "[desc] (w1-3, a0/10) ..." into {text, weight, age, locked}. */
@@ -597,6 +602,9 @@ async function fillRowFields(t, row, columns, onProgress) {
     // the via field (Sparks/Grudge) via periodic rules. Asking the LLM
     // for them contradicts the rule prose.
     if (col.onlyVia) continue;
+    // Ticked columns (e.g. Agenda Step) are code-only — the model
+    // only inputs the task; code increments Step each turn.
+    if (t.config?.rules?.tick && col.name === (t.config.rules.tick.field ?? "Step")) continue;
     onProgress(`${row.name} \u00b7 ${col.name}`);
     if (col.kind === "int" || col.kind === "percent") {
       // Numeric columns only: the tracker's rule prose (Lust tiers,
