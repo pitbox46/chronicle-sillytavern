@@ -77,9 +77,10 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
     const chat = ctx().chat ?? [];
     const last = chat[chat.length - 1];
     if (!last || last.is_user || last.is_system || chat.length <= 1) return; // opening greeting only
+    // Tool-batch follow-up, not a real reply: never count it (ct) or re-run.
+    if (generationSeq === batchSeq) { batchSeq = -1; return; }
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
     if (!markSeen(last)) return;
-    if (generationSeq === batchSeq) { batchSeq = -1; return; } // tool-batch follow-up, not a real reply
     // The main generation no longer calls tools — a separate tool
     // batch prompt runs now, listing only trackers not already
     // invoked this turn (partial-fill).

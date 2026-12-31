@@ -671,9 +671,13 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     unsubscribe();
     // Always restore: the generated batch message appended during
     // the truncated window must be dropped, not just when the
-    // lengths happen to differ.
+    // lengths happen to differ. Re-render the chat DOM from the
+    // restored array — Generate's addOneMessage already rendered
+    // the batch message, so without this the user sees it as a
+    // recreated response.
     chatRef.splice(0, chatRef.length, ...savedChat);
     await ctx().saveChat?.();
+    await ctx().printMessages?.();
     console.debug(`[Chronicle] chat restored after tool batch; prompt rewritten: ${rewritten}`);
   }
   // Code-only trackers (dice, World Sim Event) resolve in code.
