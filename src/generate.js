@@ -15,14 +15,13 @@ import * as cx from "./codex.js";
 import * as store from "./store.js";
 import {
   clampInt, rollDice, applyPeriodic, ageBullets, capList,
-  selectTable, eventFromTable, diceOutcome, advanceClock, advanceDate,
+  selectTable, eventFromTable, advanceClock, advanceDate,
   isClock, isDate,
 } from "./rules.js";
 
-/** Code-only resolution: dice rolls, World Sim Event (tableSelect),
- *  and DnD Outcome — no tools, the model never rolls or decides these.
- *  Runs in updateOrder; a tableSelect tracker picks from its rollFrom
- *  dice tracker rolled here. */
+/** Code-only resolution: dice rolls and World Sim Event (tableSelect)
+ *  — no tools, the model never rolls or decides these. Runs in
+ *  updateOrder; a tableSelect tracker rolls a hidden die here. */
 export function resolveCodeOnly(onProgress = () => {}) {
   const order = store.state()?.updateOrder ?? [];
   const ordered = [...store.trackers()].sort((a, b) => {
@@ -41,19 +40,12 @@ export function resolveCodeOnly(onProgress = () => {}) {
       rolls.set(t.name, roll);
       store.setValue(t.id, clampInt(roll, t.config.min ?? 1, t.config.max ?? sides));
     } else if (r.tableSelect) {
-      const roll = rolls.get(r.tableSelect.rollFrom) ?? (Number(
-        store.trackers().find((x) => x.name === r.tableSelect.rollFrom)?.value) || 0);
-      if (!roll) continue;
+      // Hidden roll: no rollFrom tracker — Chronicle rolls here.
+      const roll = rolls.get(r.tableSelect.rollFrom)
+        ?? rollDice(r.tableSelect.sides ?? 20);
       const { named, offScreen } = sceneCounts();
       const table = selectTable(named, offScreen, r.tableSelect.tables);
       store.setValue(t.id, eventFromTable(table, roll));
-    } else if (r.diceOutcome) {
-      const dc = Number(store.trackers().find((x) => x.name === r.diceOutcome.dcFrom)?.value) || 0;
-      if (!dc) continue;
-      const sides = r.diceOutcome.sides ?? 20;
-      const roll = rollDice(sides);
-      const o = diceOutcome(roll, dc, 0, sides);
-      store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
     }
   }
 }
@@ -419,21 +411,11 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         if (Number.isFinite(Number(v))) store.setValue(t.id, advanceDate(t.value, Math.max(0, Number(v))));
         return Number.isFinite(Number(v));
       }
-      // diceOutcome (e.g. DnD Outcome): code rolls against the locked DC.
-      if (t.config?.rules?.diceOutcome) {
-        const dc = Number(store.trackers().find((x) => x.name === t.config.rules.diceOutcome.dcFrom)?.value) || 0;
-        if (!dc) return false;
-        const sides = t.config.rules.diceOutcome.sides ?? 20;
-        const roll = rollDice(sides);
-        const o = diceOutcome(roll, dc, 0, sides);
-        store.setValue(t.id, `${o.tier} (delta ${o.delta})`);
-        return true;
-      }
-      // tableSelect: code picks the event from the roll + off-screen count.
+      // tableSelect: hidden roll + off-screen count picks the event.
       if (t.config?.rules?.tableSelect) {
         onProgress(name);
         const rollTracker = store.trackers().find((x) => x.name === t.config.rules.tableSelect.rollFrom);
-        const roll = Number(rollTracker?.value) || 0;
+        const roll = Number(rollTracker?.value) || rollDice(t.config.rules.tableSelect.sides ?? 20);
         const { named, offScreen } = sceneCounts();
         const table = selectTable(named, offScreen, t.config.rules.tableSelect.tables);
         const event = eventFromTable(table, roll);
@@ -813,7 +795,7 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   const todo = ordered.filter((t) => {
     const r = t.config?.rules ?? {};
     return t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id)
-      && !(r.dice || r.tableSelect || r.diceOutcome); // code-only: no tool
+      && !(r.dice || r.tableSelect); // code-only: no tool
   });
   if (!todo.length) { resolveCodeOnly(onProgress); return; }
   const lines = todo.map((t, i) => {
@@ -843,7 +825,7 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     `code applies it to the current value. Emit all tool calls in one response, in ` +
     `that order — no reasoning, prose, or text between calls.\n\n` +
     `If a tool is not present in the available tools list, skip it — do not guess or invent it. ` +
-    `Code-only trackers (dice rolls, World Sim Event, DnD Outcome) are resolved by code after the batch — do not call them. ` +
+    `Code-only trackers (dice rolls, World Sim Event) are resolved by code after the batch — do not call them. ` +
     `Call all of the listed tools — a skipped tool leaves its tracker stale.`;
   onProgress(`tool batch · ${todo.length} tools`);
   console.debug("[Chronicle] tool batch:\n" + prompt);
@@ -863,7 +845,7 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     await ctx().deleteLastMessage?.();
     await ctx().saveChat?.();
   }
-  // Code-only trackers (dice, World Sim Event, DnD Outcome) resolve in code.
+  // Code-only trackers (dice, World Sim Event) resolve in code.
   resolveCodeOnly(onProgress);
   // Codex joins the auto pass only through its own opt-in flags.
   if (autoOnly) await updateCodexAuto(onProgress);

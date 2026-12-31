@@ -56,7 +56,7 @@ function columnParam(col) {
 
 /**
  * Build the JSON-schema parameters for one tracker tool, from its
- * type and rules. Dice/tableSelect/diceOutcome tools take no
+ * type and rules. Dice/tableSelect tools take no
  * guessable value (code computes them); locked tools take one
  * integer, clamped by min/max; table tools take rows.
  */
@@ -116,7 +116,7 @@ export function buildParameters(t) {
 /**
  * Apply one tool invocation: validate/clamp the arguments and
  * write the tracker value. Code-only rules (dice, tableSelect,
- * diceOutcome, locked) compute the value here; the model only
+ * locked) compute the value here; the model only
  * proposes roll/values. Returns true if a value was written.
  */
 export function applyToolCall(t, args = {}) {
@@ -269,10 +269,10 @@ export function registerTools() {
   console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
-    // Code-only trackers (dice rolls, tableSelect, diceOutcome) are
+    // Code-only trackers (dice rolls, tableSelect) are
     // resolved by code in generate.js — no tool for the model to call.
     const r = t.config?.rules ?? {};
-    if (r.dice || r.tableSelect || r.diceOutcome) continue;
+    if (r.dice || r.tableSelect) continue;
     registeredNames.add(toolName(t));
     const inc = r.delta || isClock(t) || isDate(t) || (["number", "percent", "progress"].includes(t.type) && !r.locked && !r.dice)
       ? "Incremental update — report only the change; code applies it to the current value. " : "";

@@ -69,8 +69,9 @@ function renderText(t, rerender) {
   row.appendChild(editable(el("div", "chr-value"), t.value, (v) => {
     store.setValue(t.id, v); rerender();
   }));
+  // Don't double °F when the stored value already carries it.
   const unit = t.config.unit || (t.name === "Temperature" ? "°F" : "");
-  if (unit) row.appendChild(el("span", "chr-unit", unit));
+  if (unit && !String(t.value ?? "").trim().endsWith("°F")) row.appendChild(el("span", "chr-unit", unit));
   body.appendChild(row);
   return body;
 }
