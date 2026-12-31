@@ -9,16 +9,20 @@
  */
 
 export function clamp(value, min, max) {
-  const n = Number(value);
+  let n = Number(value);
   if (!Number.isFinite(n)) return min ?? max ?? 0;
-  if (min !== undefined) n &&= Math.max(min, n);
-  if (max !== undefined) n &&= Math.min(max, n);
+  if (min !== undefined) n = Math.max(min, n);
+  if (max !== undefined) n = Math.min(max, n);
   return n;
 }
 
 export function clampInt(value, min, max) {
   return Math.round(clamp(value, min, max));
 }
+
+const MONTHS = ["January", "February", "March", "April", "May", "June",
+  "July", "August", "September", "October", "November", "December"];
+const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
 
 /** Roll a die. `rand` is injectable for tests. */
 export function rollDice(sides, rand = Math.random) {
