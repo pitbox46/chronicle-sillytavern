@@ -27,9 +27,12 @@ export const TYPES = {
  */
 /** Temperature is a numeric text tracker: the model reports a plain
  *  number in °F and code renders the unit suffix. */
+import { debug } from "./log.js";
+
 export function isTemperature(t) { return t?.name === "Temperature"; }
 
 export function normCol(c) {
+  debug("normCol", JSON.stringify(c));
   return typeof c === "string" ? { name: c, kind: "text" } : { kind: "text", ...c };
 }
 
@@ -45,7 +48,8 @@ export function newId() {
  */
 export function createTracker(name, type, config = {}, visible = true) {
   const meta = TYPES[type];
-  if (!meta) throw new Error(`Unknown tracker type: ${type}`);
+  if (!meta) { debug("createTracker", `unknown type=${type}`); throw new Error(`Unknown tracker type: ${type}`); }
+  debug("createTracker", `name=${name} type=${type} visible=${visible} config=${JSON.stringify(config)}`);
   return {
     id: newId(),
     name: name || "Unnamed",

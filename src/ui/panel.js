@@ -14,6 +14,7 @@ import { openBriefingDialog } from "./briefingDialog.js";
 import { updateTracker, runToolBatch } from "../generate.js";
 import { genSettings } from "./settingsTab.js";
 import { on, emit } from "../bus.js";
+import { debug, error } from "../log.js";
 
 let busy = false;
 
@@ -34,6 +35,7 @@ function isVisible(t) {
 }
 
 export function mount() {
+  debug("mount", `panelOpen=${settingsRoot().panelOpen} enabled=${genSettings().enabled} panelWidth=${genSettings().panelWidth} uiScale=${genSettings().uiScale}`);
   addLauncher();
   panel = el("div", "chr-panel");
   panel.id = "chronicle-panel";
@@ -97,6 +99,7 @@ function addResizeHandle() {
 
 export function toggle(force) {
   const open = force ?? panel.classList.contains("chr-hidden");
+  debug("toggle", `force=${force} -> open=${open}`);
   panel.classList.toggle("chr-hidden", !open);
   settingsRoot().panelOpen = open;
   saveSettings();
@@ -106,6 +109,7 @@ export function toggle(force) {
 /** Launcher inside ST's wand / extensions menu (with fallback). */
 function addLauncher() {
   const menu = document.getElementById("extensionsMenu");
+  debug("addLauncher", `extensionsMenu=${!!menu}`);
   const item = el("div", "list-group-item flex-container flexGap5 interactable");
   item.id = "chronicle-launcher";
   item.innerHTML = `<div class="fa-solid fa-scroll extensionsMenuExtensionButton"></div><span>Chronicle</span>`;
@@ -123,7 +127,8 @@ function addLauncher() {
 
 /** Re-render the whole panel. Cheap at this scale; keeps code simple. */
 export function render() {
-  if (!panel) return;
+  debug("render", `trackers=${store.trackers().length} state=${!!store.state()} showHidden=${showHidden}`);
+  if (!panel) { debug("render", "no panel — skipping"); return; }
   panel.replaceChildren();
 
   // ---------- header ----------
@@ -199,6 +204,7 @@ export function render() {
 /* ---------- one tracker card ---------- */
 
 function card(t) {
+  debug("card", `tracker=${t.name} type=${t.type} visible=${isVisible(t)} aiCanUpdate=${t.aiCanUpdate} sendToAI=${t.sendToAI}`);
   const cardEl = el("div", "chr-card");
   if (AWARE_STATES[t.name]) cardEl.classList.add("chr-card--aware");
 
@@ -264,6 +270,7 @@ function card(t) {
 /* ---------- presets menu ---------- */
 
 function presetMenu(anchor) {
+  debug("presetMenu", `presets=${store.listPresets().join(",")}`);
   document.getElementById("chr-preset-menu")?.remove();
   const menu = el("div", "chr-menu");
   menu.id = "chr-preset-menu";
@@ -324,13 +331,14 @@ function setProgress(label) {
 }
 
 async function runGeneration(task) {
-  if (busy) return;
+  debug("runGeneration", `busy=${busy}`);
+  if (busy) { debug("runGeneration", "busy — skipping"); return; }
   busy = true;
   panel.classList.add("chr-busy");
   try {
     await task();
   } catch (err) {
-    console.error("[Chronicle] generation failed:", err);
+    error("runGeneration", err);
     const prog = document.getElementById("chr-progress");
     if (prog) {
       prog.classList.remove("chr-hidden");

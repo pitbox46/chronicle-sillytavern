@@ -9,8 +9,10 @@
 import { el } from "./cards.js";
 import { buildBriefing, estimateTokens, DEFAULT_HEADER } from "../briefing.js";
 import { injectSettings, saveInjectSettings } from "../inject.js";
+import { debug } from "../log.js";
 
 export function openBriefingDialog() {
+  debug("openBriefingDialog", `enabled=${injectSettings().enabled} depth=${injectSettings().depth}`);
   document.getElementById("chr-briefing")?.remove();
 
   const overlay = el("div", "chr-overlay");
@@ -22,6 +24,7 @@ export function openBriefingDialog() {
 
   // --- live preview
   const text = buildBriefing();
+  debug("openBriefingDialog", `briefing len=${text.length} tokens≈${estimateTokens(text)}`);
   const preview = el("pre", "chr-preview",
     text || "(empty — no trackers with values are marked 👁 Send to AI)");
   box.appendChild(preview);
@@ -62,6 +65,7 @@ export function openBriefingDialog() {
   box.appendChild(actions);
 
   save.addEventListener("click", () => {
+    debug("openBriefingDialog:save", `enabled=${enabledInput.checked} depth=${depthInput.value} header=${headerInput.value.trim().slice(0, 60)}`);
     saveInjectSettings({
       enabled: enabledInput.checked,
       depth: Math.max(0, parseInt(depthInput.value, 10) || 0),
@@ -69,7 +73,7 @@ export function openBriefingDialog() {
     });
     overlay.remove();
   });
-  close.addEventListener("click", () => overlay.remove());
+  close.addEventListener("click", () => { debug("openBriefingDialog:close"); overlay.remove(); });
   overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
 
   overlay.appendChild(box);

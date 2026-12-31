@@ -8,9 +8,14 @@
  * something, this is the only file to fix.
  */
 
+import { debug, error } from "./log.js";
+
 /** The live SillyTavern context. */
 export function ctx() {
-  return SillyTavern.getContext();
+  const c = SillyTavern.getContext();
+  debug("ctx", "chat=" + (Array.isArray(c?.chat) ? `chat[${c.chat.length}]` : "no chat"),
+    "chatId=" + (c?.chatId ?? c?.chat_id ?? "?"), "name1=" + (c?.name1 ?? "?"));
+  return c;
 }
 
 /**
@@ -25,10 +30,11 @@ export function ctx() {
 export async function withAgentBody(fn, { useOwnBody, bodyText } = {}) {
   const c = ctx();
   const s = c.chatCompletionSettings ?? null;
-  if (!s) return fn();
+  if (!s) { debug("withAgentBody", "no chatCompletionSettings — calling fn() directly"); return fn(); }
   const gen = settingsRoot().gen ?? {};
   const effort = gen.reasoningEffort || "auto";
   const source = s.chat_completion_source;
+  debug("withAgentBody", `source=${source} useOwnBody=${useOwnBody ?? gen.agentUseOwnBody} effort=${effort} prevEffort=${s.reasoning_effort}`);
   const prevEffort = s.reasoning_effort;
   const own = useOwnBody ?? gen.agentUseOwnBody;
   const text = bodyText ?? gen.agentCustomIncludeBody;
@@ -53,18 +59,22 @@ export async function withAgentBody(fn, { useOwnBody, bodyText } = {}) {
     s.reasoning_effort = prevEffort;
     if (source === "custom") s.custom_include_body = prevCustom;
     else if (source) s.additional_parameters = prevAdditional;
+    debug("withAgentBody", "restored reasoning_effort and request body");
   }
 }
 
 /** Chat metadata object — where per-chat Chronicle state lives. */
 export function chatMeta() {
   const c = ctx();
-  return c.chatMetadata ?? c.chat_metadata ?? null;
+  const meta = c.chatMetadata ?? c.chat_metadata ?? null;
+  debug("chatMeta", meta ? `keys=${Object.keys(meta).join(",")}` : "no chat metadata");
+  return meta;
 }
 
 /** Persist chat metadata (debounced by ST). */
 export function saveChatMeta() {
   const c = ctx();
+  debug("saveChatMeta", `via=${c.saveMetadataDebounced ? "saveMetadataDebounced" : c.saveMetadata ? "saveMetadata" : "none"}`);
   (c.saveMetadataDebounced ?? c.saveMetadata)?.call(c);
 }
 
@@ -78,6 +88,7 @@ export function settingsRoot() {
 
 /** Persist global settings (debounced by ST). */
 export function saveSettings() {
+  debug("saveSettings", "persisting global settings");
   ctx().saveSettingsDebounced?.();
 }
 
@@ -86,6 +97,7 @@ export function onEvent(name, handler) {
   const c = ctx();
   const types = c.eventTypes ?? c.event_types ?? {};
   const key = types[name] ?? name;
+  debug("onEvent", `${name} -> ${key}`);
   c.eventSource?.on?.(key, handler);
 }
 
@@ -96,8 +108,9 @@ export function subscribeOnce(name, handler) {
   const c = ctx();
   const types = c.eventTypes ?? c.event_types ?? {};
   const key = types[name] ?? name;
+  debug("subscribeOnce", `${name} -> ${key}`);
   c.eventSource?.on?.(key, handler);
-  return () => c.eventSource?.removeListener?.(key, handler);
+  return () => { debug("subscribeOnce:unsubscribe", `${name} -> ${key}`); c.eventSource?.removeListener?.(key, handler); };
 }
 
 /**
@@ -110,9 +123,10 @@ export function setExtensionPrompt(key, text, depth = 1) {
   const c = ctx();
   const types = c.extensionPromptTypes ?? c.extension_prompt_types ?? { IN_CHAT: 1 };
   const roles = c.extensionPromptRoles ?? c.extension_prompt_roles ?? { SYSTEM: 0 };
+  debug("setExtensionPrompt", `key=${key} depth=${depth} len=${String(text ?? "").length}`);
   try {
     c.setExtensionPrompt?.(key, text ?? "", types.IN_CHAT ?? 1, depth, false, roles.SYSTEM ?? 0);
   } catch (err) {
-    console.error("[Chronicle] setExtensionPrompt failed:", err);
+    error("setExtensionPrompt", err);
   }
 }

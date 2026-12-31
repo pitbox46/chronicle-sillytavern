@@ -12,14 +12,16 @@
 import { chatMeta, saveChatMeta, settingsRoot, saveSettings } from "./ctx.js";
 import { emit } from "./bus.js";
 import { defaultTrackers, createTracker } from "./schema.js";
+import { debug } from "./log.js";
 
 const KEY = "chronicle";
 
 /** Get this chat's Chronicle state, creating defaults on first use. */
 export function state() {
   const meta = chatMeta();
-  if (!meta) return null; // no chat open
+  if (!meta) { debug("state", "no chat open"); return null; } // no chat open
   if (!meta[KEY]) {
+    debug("state", "creating default state");
     meta[KEY] = { version: 1, turn: 0, lastSeenFingerprint: null, updateOrder: [], trackers: defaultTrackers() };
     saveChatMeta();
   }
@@ -51,12 +53,14 @@ export function messageFingerprint(message) {
  */
 export function markSeen(message) {
   const s = state();
-  if (!s || !message?.mes) return false;
+  if (!s || !message?.mes) { debug("markSeen", "no state or empty message — skipping"); return false; }
   const fp = messageFingerprint(message);
-  if (s.lastSeenFingerprint === fp) return false;
+  debug("markSeen", `fp=${fp} lastSeen=${s.lastSeenFingerprint} turn=${s.turn ?? 0}`);
+  if (s.lastSeenFingerprint === fp) { debug("markSeen", "duplicate fingerprint — already seen"); return false; }
   s.lastSeenFingerprint = fp;
   s.turn = (s.turn ?? 0) + 1;
   persist();
+  debug("markSeen", `marked seen, turn=${s.turn}`);
   return true;
 }
 
@@ -113,12 +117,17 @@ function otherTables(exceptId) {
 /** Copy a newly added character into every other character table. */
 export function propagateAddCharacter(sourceId, name) {
   const trimmed = String(name ?? "").trim();
+  debug("propagateAddCharacter", `source=${sourceId} name=${trimmed}`);
   if (!trimmed) return;
   for (const t of otherTables(sourceId)) {
     const rows = t.value?.rows ?? [];
-    if (rows.some((r) => String(r?.name ?? "").toLowerCase() === trimmed.toLowerCase())) continue;
+    if (rows.some((r) => String(r?.name ?? "").toLowerCase() === trimmed.toLowerCase())) {
+      debug("propagateAddCharacter", `skip ${t.name} — already has "${trimmed}"`);
+      continue;
+    }
     t.value ??= { rows: [] };
     t.value.rows.push({ name: trimmed, present: true, fields: {} });
+    debug("propagateAddCharacter", `added "${trimmed}" to ${t.name} (${t.value.rows.length} rows)`);
   }
   persist();
 }
@@ -126,6 +135,7 @@ export function propagateAddCharacter(sourceId, name) {
 /** Remove a character from every other character table. */
 export function propagateRemoveCharacter(sourceId, name) {
   const trimmed = String(name ?? "").trim();
+  debug("propagateRemoveCharacter", `source=${sourceId} name=${trimmed}`);
   if (!trimmed) return;
   for (const t of otherTables(sourceId)) {
     if (!Array.isArray(t.value?.rows)) continue;
@@ -139,6 +149,7 @@ export function propagateRemoveCharacter(sourceId, name) {
 export function propagateRenameCharacter(sourceId, oldName, newName) {
   const oldTrim = String(oldName ?? "").trim();
   const newTrim = String(newName ?? "").trim();
+  debug("propagateRenameCharacter", `source=${sourceId} ${oldTrim} -> ${newTrim}`);
   if (!oldTrim || !newTrim || oldTrim.toLowerCase() === newTrim.toLowerCase()) return;
   for (const t of otherTables(sourceId)) {
     if (!Array.isArray(t.value?.rows)) continue;
@@ -153,15 +164,17 @@ export function propagateRenameCharacter(sourceId, oldName, newName) {
 
 export function addTracker(name, type, config) {
   const s = state();
-  if (!s) return null;
+  if (!s) { debug("addTracker", "no state"); return null; }
   const tracker = createTracker(name, type, config);
   s.trackers.push(tracker);
+  debug("addTracker", `added ${tracker.name} (${tracker.id}) — now ${s.trackers.length} trackers`);
   persist();
   return tracker;
 }
 
 export function removeTracker(id) {
   const s = state();
+  debug("removeTracker", `id=${id}`);
   if (!s) return;
   s.trackers = s.trackers.filter((t) => t.id !== id);
   persist();
@@ -169,6 +182,7 @@ export function removeTracker(id) {
 
 export function moveTracker(id, direction) {
   const s = state();
+  debug("moveTracker", `id=${id} direction=${direction}`);
   if (!s) return;
   const i = s.trackers.findIndex((t) => t.id === id);
   const j = i + direction;
@@ -180,6 +194,7 @@ export function moveTracker(id, direction) {
 /** Apply a partial update ({name, sendToAI, config…}) to a tracker. */
 export function updateTracker(id, patch) {
   const t = getTracker(id);
+  debug("updateTracker", `id=${id} patch=${JSON.stringify(patch)}`);
   if (!t) return;
   if (patch.config) Object.assign(t.config, patch.config);
   const { config, ...rest } = patch;
@@ -190,6 +205,7 @@ export function updateTracker(id, patch) {
 /** Set a tracker's value (whole value — cards mutate copies, then set). */
 export function setValue(id, value) {
   const t = getTracker(id);
+  debug("setValue", `id=${id} tracker=${t?.name} type=${t?.type} value=${JSON.stringify(value)}`);
   if (!t) return;
   t.value = value;
 
@@ -209,6 +225,7 @@ export function listPresets() {
 
 export function savePreset(name) {
   const root = settingsRoot();
+  debug("savePreset", `name=${name} trackers=${trackers().length}`);
   root.presets ??= {};
   // Deep copies so later edits don't silently change the preset.
   // v1.0: presets carry the whole world — trackers AND the Codex.
@@ -223,6 +240,7 @@ export function loadPreset(name) {
   const root = settingsRoot();
   const preset = root.presets?.[name];
   const s = state();
+  debug("loadPreset", `name=${name} found=${!!preset} state=${!!s}`);
   if (!preset || !s) return false;
   if (Array.isArray(preset)) {
     // Old-format preset (trackers only) — still loads fine.
@@ -237,6 +255,7 @@ export function loadPreset(name) {
 
 export function deletePreset(name) {
   const root = settingsRoot();
+  debug("deletePreset", `name=${name} exists=${!!root.presets?.[name]}`);
   if (root.presets?.[name]) {
     delete root.presets[name];
     saveSettings();

@@ -35,16 +35,18 @@ import { runToolBatch, editMessage } from "./src/generate.js";
 import { settingsRoot, ctx } from "./src/ctx.js";
 import { markSeen, trackers } from "./src/store.js";
 import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js";
+import { debug, error, chatPreview } from "./src/log.js";
 
 (function boot() {
   // ST loads extensions when the app is mostly ready; mount directly,
   // then re-render whenever the chat context changes.
+  debug("boot", "mounting panels");
   try {
     mount();
     mountSettingsTab();
     mountCodexStrip();
   } catch (err) {
-    console.error("[Chronicle] failed to mount:", err);
+    error("boot", err);
     return;
   }
 
@@ -66,8 +68,9 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
   // dropped from the chat window.
   let batchActive = false;
   onEvent("GENERATION_STARTED", () => {
+    debug("GENERATION_STARTED", `generationSeq=${generationSeq + 1} batchPending=${batchPending}`);
     refreshInjection(); justGenerated = true; generationSeq++; resetToolsUsed();
-    if (batchPending) { batchSeq = generationSeq; batchPending = false; }
+    if (batchPending) { debug("GENERATION_STARTED", `batchSeq=${generationSeq}`); batchSeq = generationSeq; batchPending = false; }
   });
   on("changed", refreshInjection);                 // every edit updates the briefing
   refreshInjection();
@@ -75,19 +78,21 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
   // The living world: after every AI reply, update the trackers
   // that have "AI can update" on — when the 🔁 switch is enabled.
   onEvent("MESSAGE_RECEIVED", () => {
+    debug("MESSAGE_RECEIVED", `batchActive=${batchActive} batchPending=${batchPending} generationSeq=${generationSeq} batchSeq=${batchSeq} justGenerated=${justGenerated}`);
     const root = settingsRoot();
-    if (!(root.enabled ?? true) || !root.gen?.autoUpdate) return;
-    if (batchActive) return; // inside a tool batch — not a real reply
+    if (!(root.enabled ?? true) || !root.gen?.autoUpdate) { debug("MESSAGE_RECEIVED", "skipped: Chronicle disabled or auto-update off"); return; }
+    if (batchActive) { debug("MESSAGE_RECEIVED", "skipped: inside tool batch"); return; } // inside a tool batch — not a real reply
     // Only a freshly generated reply — never the opening greeting on chat load.
-    if (!justGenerated) return;
+    if (!justGenerated) { debug("MESSAGE_RECEIVED", "skipped: justGenerated=false"); return; }
     justGenerated = false;
     const chat = ctx().chat ?? [];
     const last = chat[chat.length - 1];
-    if (!last || last.is_user || last.is_system || chat.length <= 1) return; // opening greeting only
+    debug("MESSAGE_RECEIVED", `chat=${chatPreview(chat)} last=${last?.name} is_user=${last?.is_user} is_system=${last?.is_system} len=${chat.length}`);
+    if (!last || last.is_user || last.is_system || chat.length <= 1) { debug("MESSAGE_RECEIVED", "skipped: opening greeting / non-AI message"); return; } // opening greeting only
     // Tool-batch follow-up, not a real reply: never count it (ct) or re-run.
-    if (generationSeq === batchSeq) { batchSeq = -1; return; }
+    if (generationSeq === batchSeq) { debug("MESSAGE_RECEIVED", "skipped: tool-batch follow-up"); batchSeq = -1; return; }
     // Dedupe: only a brand-new AI reply increments ct and runs updates.
-    if (!markSeen(last)) return;
+    if (!markSeen(last)) { debug("MESSAGE_RECEIVED", "skipped: duplicate message"); return; }
     // The main generation no longer calls tools — a separate tool
     // batch prompt runs now, listing only trackers not already
     // invoked this turn (partial-fill).
@@ -96,14 +101,18 @@ import { registerTools, invokedTrackerIds, resetToolsUsed } from "./src/tools.js
     // Editor always runs (when enabled); the tool batch only when
     // some tracker still needs invoking.
     const needBatch = trackers().some((t) => t.aiCanUpdate && !invoked.has(t.id));
-    console.log(`[Chronicle] running editor${needBatch ? " + tool batch" : ""} (${invoked.size} already invoked)`);
+    debug("MESSAGE_RECEIVED", `needBatch=${needBatch} invoked=${invoked.size} trackers=${trackers().length}`);
     emit("run-gen", async () => {
+      debug("run-gen", "editMessage start");
       await editMessage((label) => emit("gen-progress", label));
+      debug("run-gen", `editMessage done, needBatch=${needBatch}`);
       if (!needBatch) return; // all invoked
       batchPending = true;
       batchActive = true;
+      debug("run-gen", "runToolBatch start");
       await runToolBatch((label) => emit("gen-progress", label), true, invoked);
       batchActive = false;
+      debug("run-gen", "runToolBatch done");
     });
   });
 

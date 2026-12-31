@@ -17,9 +17,11 @@
 
 import { state, persist } from "./store.js";
 import { newId } from "./schema.js";
+import { debug } from "./log.js";
 
 export function codex() {
   const s = state();
+  debug("codex", `state=${!!s}`);
   if (!s) return null;
   s.codex ??= { locations: [], people: [] };
   s.codex.locations ??= [];
@@ -53,6 +55,7 @@ export function sections() { return codex()?.sections ?? []; }
 
 export function addSection(name) {
   const c = codex();
+  debug("addSection", `name=${name}`);
   if (!c) return null;
   const s = { id: newId(), name, sendToAI: true, autoUpdate: false };
   c.sections.push(s);
@@ -62,6 +65,7 @@ export function addSection(name) {
 
 export function updateSection(id, patch) {
   const s = sections().find((x) => x.id === id);
+  debug("updateSection", `id=${id} patch=${JSON.stringify(patch)}`);
   if (!s) return;
   Object.assign(s, patch);
   persist();
@@ -92,6 +96,7 @@ export function entries(sectionId) {
 
 export function addEntry(sectionId, name, parentId = null) {
   const c = codex();
+  debug("addEntry", `section=${sectionId} name=${name} parent=${parentId}`);
   if (!c) return null;
   const e = { id: newId(), sectionId, parentId, name, desc: "", sendToAI: true };
   c.entries.push(e);
@@ -101,6 +106,7 @@ export function addEntry(sectionId, name, parentId = null) {
 
 export function updateEntry(id, patch) {
   const e = (codex()?.entries ?? []).find((x) => x.id === id);
+  debug("updateEntry", `id=${id} patch=${JSON.stringify(patch)}`);
   if (!e) return;
   Object.assign(e, patch);
   persist();
@@ -124,6 +130,7 @@ export function moveEntry(id, dir) {
 
 export function removeEntry(id) {
   const c = codex();
+  debug("removeEntry", `id=${id}`);
   if (!c) return;
   const gone = c.entries.find((e) => e.id === id);
   for (const e of c.entries) {
@@ -166,9 +173,10 @@ export function entryPath(id) {
 /** Add a location by name if it doesn't exist (never deletes). */
 export function ensureLocation(name, status = "known") {
   const c = codex();
+  debug("ensureLocation", `name=${name} status=${status}`);
   if (!c || !name) return null;
   const hit = c.locations.find((l) => l.name.toLowerCase() === name.toLowerCase());
-  if (hit) return hit;
+  if (hit) { debug("ensureLocation", `existing: ${hit.name}`); return hit; }
   const loc = { id: newId(), name, desc: "", parentId: null, status, current: false };
   c.locations.push(loc);
   persist();
@@ -178,6 +186,7 @@ export function ensureLocation(name, status = "known") {
 /** Add a person by name if they don't exist (never deletes). */
 export function ensurePerson(name, met = false) {
   const c = codex();
+  debug("ensurePerson", `name=${name} met=${met}`);
   if (!c || !name) return null;
   const hit = c.people.find((p) => p.name.toLowerCase() === name.toLowerCase());
   if (hit) {
@@ -196,6 +205,7 @@ export function locations() { return codex()?.locations ?? []; }
 
 export function addLocation(name, parentId = null) {
   const c = codex();
+  debug("addLocation", `name=${name} parent=${parentId}`);
   if (!c) return null;
   const loc = { id: newId(), name, desc: "", parentId, status: "known", current: false };
   c.locations.push(loc);
@@ -205,6 +215,7 @@ export function addLocation(name, parentId = null) {
 
 export function updateLocation(id, patch) {
   const loc = locations().find((l) => l.id === id);
+  debug("updateLocation", `id=${id} patch=${JSON.stringify(patch)}`);
   if (!loc) return;
   Object.assign(loc, patch);
   persist();
@@ -212,6 +223,7 @@ export function updateLocation(id, patch) {
 
 /** Mark one location as "we are here" (or clear with null). */
 export function setCurrentLocation(id) {
+  debug("setCurrentLocation", `id=${id}`);
   for (const l of locations()) l.current = l.id === id;
   persist();
 }
@@ -267,6 +279,7 @@ export function people() { return codex()?.people ?? []; }
 
 export function addPerson(name) {
   const c = codex();
+  debug("addPerson", `name=${name}`);
   if (!c) return null;
   const p = { id: newId(), name, desc: "", met: false, metNote: "", sendToAI: true, schedule: [] };
   c.people.push(p);
@@ -276,6 +289,7 @@ export function addPerson(name) {
 
 export function updatePerson(id, patch) {
   const p = people().find((x) => x.id === id);
+  debug("updatePerson", `id=${id} patch=${JSON.stringify(patch)}`);
   if (!p) return;
   Object.assign(p, patch);
   persist();
@@ -283,6 +297,7 @@ export function updatePerson(id, patch) {
 
 export function removePerson(id) {
   const c = codex();
+  debug("removePerson", `id=${id}`);
   if (!c) return;
   c.people = c.people.filter((p) => p.id !== id);
   persist();

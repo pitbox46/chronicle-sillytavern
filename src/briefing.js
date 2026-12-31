@@ -10,6 +10,7 @@ import { trackers, isPresent } from "./store.js";
 import { currentLocation, locationPath, people, sections, entryTree, meta, locations } from "./codex.js";
 import { ctx, settingsRoot } from "./ctx.js";
 import { normCol } from "./schema.js";
+import { debug, error } from "./log.js";
 
 export const DEFAULT_HEADER =
   "Current scene state (authoritative — keep the story consistent with it):";
@@ -28,6 +29,7 @@ const fmtInt = (n) => (Number(n) > 0 ? `+${Number(n)}` : String(Number(n) || 0))
 
 /** One tracker → one line (or null to skip). */
 function line(t) {
+  debug("briefing:line", `tracker=${t.name} type=${t.type} value=${JSON.stringify(t.value)}`);
   switch (t.type) {
     case "text":
     case "note": {
@@ -117,7 +119,8 @@ function codexLines() {
           : `${"  ".repeat(e.depth)}${e.name}`);
       if (lines.length) out.push(`${s.name}:\n${lines.join("\n")}`);
     }
-  } catch (e) { console.error("[Chronicle] codex briefing:", e); }
+  } catch (e) { error("briefing:codexLines", e); }
+  debug("briefing:codexLines", `lines=${out.length}`);
   return out;
 }
 
@@ -129,6 +132,7 @@ function codexLines() {
  */
 function characterLines() {
   const tables = trackers().filter((t) => t.type === "table" && t.sendToAI);
+  debug("briefing:characterLines", `tables=${tables.map((t) => t.name).join(",")}`);
   if (!tables.length) return [];
   const byName = new Map();
   for (const t of tables) {
@@ -154,6 +158,7 @@ function characterLines() {
 
 /** The full briefing text ("" when there is nothing to say). */
 export function buildBriefing() {
+  debug("buildBriefing", `trackers=${trackers().length}`);
   const trackerLines = [];
   let charsDone = false;
   for (const t of trackers().filter((t) => t.sendToAI)) {
@@ -165,6 +170,7 @@ export function buildBriefing() {
     if (l) trackerLines.push(l);
   }
   const lines = [...codexLines(), ...trackerLines];
+  debug("buildBriefing", `lines=${lines.length} trackerLines=${trackerLines.length}`);
   if (!lines.length) return "";
 
   const header = settingsRoot().inject?.header ?? DEFAULT_HEADER;

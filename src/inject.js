@@ -11,6 +11,7 @@
 
 import { setExtensionPrompt, settingsRoot, saveSettings } from "./ctx.js";
 import { buildBriefing } from "./briefing.js";
+import { debug } from "./log.js";
 
 const KEY = "chronicle-briefing";
 
@@ -23,6 +24,7 @@ export function injectSettings() {
 }
 
 export function saveInjectSettings(patch) {
+  debug("saveInjectSettings", `patch=${JSON.stringify(patch)}`);
   Object.assign(injectSettings(), patch);
   saveSettings();
   refreshInjection();
@@ -33,6 +35,6 @@ export function refreshInjection() {
   const cfg = injectSettings();
   const masterOn = settingsRoot().enabled ?? true;
   const text = (masterOn && cfg.enabled) ? buildBriefing() : "";
+  debug("refreshInjection", `masterOn=${masterOn} enabled=${cfg.enabled} depth=${cfg.depth} len=${text.length}`);
   setExtensionPrompt(KEY, text, cfg.depth);
-  console.debug(`[Chronicle] briefing refreshed (${text.length} chars, depth ${cfg.depth})`);
 }

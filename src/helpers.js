@@ -10,6 +10,7 @@ import * as store from "./store.js";
 import {
   clampInt, applyPeriodic, ageBullets, capList,
 } from "./rules.js";
+import { debug } from "./log.js";
 
 /* ---------- answer cleaning ---------- */
 
@@ -26,6 +27,7 @@ function stripLabel(line) {
  * stops at the first blank line (correct for single-value answers).
  */
 export function cleanEdited(text) {
+  debug("cleanEdited", `input len=${String(text ?? "").length}`);
   let v = text.trim();
   v = v.replace(/<think>[\s\S]*?<\/think>/gi, "");
   v = v.replace(/<thinking>[\s\S]*?<\/thinking>/gi, "");
@@ -38,6 +40,7 @@ export function cleanEdited(text) {
 
 /** Clean a raw model reply into a value. */
 export function clean(text) {
+  debug("clean", `input len=${String(text ?? "").length}`);
   let v = text.trim();
   // Reasoning models (thinking blocks) — amputate before anything else.
   v = v.replace(/<think>[\s\S]*?<\/think>/gi, "");
@@ -84,6 +87,7 @@ export const firstLine = (v) => v.split("\n")[0].trim();
 export function currentLine(label, value) {
   const sv = String(value ?? "").trim();
   const isJunk = sv === "" || /^[\W_]+$/.test(sv) || /^\(?(unknown|empty|none|n\/a)\)?$/i.test(sv);
+  debug("currentLine", `label=${label} value=${JSON.stringify(sv)} junk=${isJunk}`);
   return isJunk
     ? `Based on the recent scene, what is "${label}"?`
     : `Current "${label}": ${sv}\nWhat is "${label}" now?`;
@@ -118,6 +122,7 @@ function fieldBoundsMap(t, columns) {
 /** Apply all declared periodic rules to a table row for the current turn. */
 export function applyPeriodicRules(t, row, columns) {
   const ct = store.getTurn();
+  debug("applyPeriodicRules", `tracker=${t.name} ct=${ct} periodic=${t.config?.rules?.periodic?.length ?? 0}`);
   let r = row;
   for (const rule of t.config?.rules?.periodic ?? []) {
     r = applyPeriodic(r, rule, ct, fieldBoundsMap(t, columns));
@@ -130,6 +135,7 @@ export function applyPeriodicRules(t, row, columns) {
  *  (the task is complete — the model then inputs the next task). */
 export function tickRow(t, row) {
   const tick = t.config?.rules?.tick;
+  debug("tickRow", `tracker=${t.name} tick=${tick ? JSON.stringify(tick) : "none"} row=${row?.name}`);
   if (!tick) return row;
   if (tick.offScreenOnly && row.present !== false) return row;
   const field = tick.field ?? "Step";
@@ -140,6 +146,7 @@ export function tickRow(t, row) {
 
 /** Deterministic post-rules for a table value (tick + periodic). */
 export function applyTablePostRules(t, value, columns) {
+  debug("applyTablePostRules", `tracker=${t.name} rows=${value?.rows?.length ?? 0}`);
   for (const row of value.rows) {
     const ticked = tickRow(t, row);
     if (ticked !== row) {
@@ -172,6 +179,7 @@ function serializeBullet(b) {
 /** Age + cap a bullet list (active/locked split by rules.cap). */
 export function ageAndCapBullets(t, items) {
   const rules = t.config?.rules ?? {};
+  debug("ageAndCapBullets", `tracker=${t.name} items=${items.length} rules=${JSON.stringify(rules)}`);
   const bullets = items.map(parseBullet);
   const aged = ageBullets(bullets, rules.aging ?? { by: 1, deleteAt: 10, lockedFrozen: true });
   const cap = rules.cap;
@@ -197,6 +205,7 @@ export function prunePreserving(items, max, prefix) {
 export function sceneCounts() {
   let named = 0, offScreen = 0;
   const roster = store.rosterTracker();
+  debug("sceneCounts", `roster=${roster?.name ?? "none"} rows=${roster?.value?.rows?.length ?? 0}`);
   if (!roster) return { named: 0, offScreen: 0 };
   for (const r of roster.value?.rows ?? []) {
     if (r.name) named++;
@@ -208,6 +217,7 @@ export function sceneCounts() {
 /** Trackers in updateOrder (unlisted ones keep their natural order). */
 export function orderedTrackers() {
   const order = store.state()?.updateOrder ?? [];
+  debug("orderedTrackers", `order=${JSON.stringify(order)} trackers=${store.trackers().length}`);
   return [...store.trackers()].sort((a, b) => {
     const ia = order.indexOf(a.name), ib = order.indexOf(b.name);
     if (ia === -1 && ib === -1) return 0;
@@ -226,6 +236,7 @@ export function toolName(trackerOrName) {
 /** Short summary of a tracker's current value, for the tool prompt. */
 export function currentSummary(t) {
   const v = t.value;
+  debug("currentSummary", `tracker=${t.name} type=${t.type}`);
   if (v == null || v === "") return "";
   if (Array.isArray(v)) return v.join(", ");
   if (v && typeof v === "object" && Array.isArray(v.rows)) return v.rows.map((r) => r.name).join(", ");

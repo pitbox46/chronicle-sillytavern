@@ -18,15 +18,16 @@ import {
 } from "./helpers.js";
 import * as cx from "./codex.js";
 import * as store from "./store.js";
-import {
-  clampInt, rollDice, selectTable, eventFromTable, advanceClock, advanceDate,
+import { clampInt, rollDice, selectTable, eventFromTable, advanceClock, advanceDate,
   isClock, isDate,
 } from "./rules.js";
+import { debug, error, chatPreview } from "./log.js";
 
 /** Code-only resolution: dice rolls and World Sim Event (tableSelect)
  *  — no tools, the model never rolls or decides these. Runs in
  *  updateOrder; a tableSelect tracker rolls a hidden die here. */
 export function resolveCodeOnly(onProgress = () => {}) {
+  debug("resolveCodeOnly", `ordered=${orderedTrackers().map((t) => t.name).join(",")}`);
   const ordered = orderedTrackers();
   const rolls = new Map();
   for (const t of ordered) {
@@ -58,6 +59,7 @@ function playerName() {
 export function recentSceneText() {
   const n = settingsRoot().gen?.contextMessages ?? 6;
   const chat = ctx().chat ?? [];
+  debug("recentSceneText", `n=${n} chat=${chatPreview(chat)}`);
   return chat
     .filter((m) => m?.mes && !m.is_system)
     .slice(-n)
@@ -135,8 +137,8 @@ export async function askValue(question, hint) {
     // ST's active instruct template wraps the call (for models that
     // only behave inside their chat template).
     const prompt = cfg.useInstruct ? body : `${cfg.systemPrompt}\n\n${body}`;
-    const c = ctx();
-    console.debug("[Chronicle] ask:\n" + prompt.slice(-600));
+  const c = ctx();
+  debug("askValue:ask", `useInstruct=${cfg.useInstruct} prompt tail:\n${prompt.slice(-600)}`);
     let raw;
     try {
       // No responseLength: the model decides how long to think/answer.
@@ -151,17 +153,20 @@ export async function askValue(question, hint) {
       }));
     } catch (err) {
       // Older positional signature: (prompt, api, instructOverride, quietToLoud, systemPrompt, responseLength)
+      debug("askValue:ask", `generateRaw object form failed (${err}) — falling back to positional form`);
       raw = await withAgentBody(() => c.generateRaw(prompt, null, !cfg.useInstruct, false,
         cfg.useInstruct ? cfg.systemPrompt : "", null));
     }
     const cleaned = clean(String(raw ?? ""));
-    console.debug(`[Chronicle] raw: ${JSON.stringify(String(raw ?? "").slice(0, 200))} -> cleaned: ${JSON.stringify(cleaned)}`);
+    debug("askValue:ask", `raw=${JSON.stringify(String(raw ?? "").slice(0, 200))} -> cleaned=${JSON.stringify(cleaned)}`);
     return cleaned;
   };
 
   let v = await ask("");
+  debug("askValue", `question=${JSON.stringify(question)} first attempt=${JSON.stringify(v)}`);
   // Some models EOS instantly on an open question — one nudged retry.
-  if (!v) v = await ask(" You must give your best answer based on the scene; never reply with unknown or nothing.");
+  if (!v) { debug("askValue", "empty first answer — retrying with nudge"); v = await ask(" You must give your best answer based on the scene; never reply with unknown or nothing."); }
+  debug("askValue", `final=${JSON.stringify(v)}`);
   return v;
 }
 
@@ -179,7 +184,7 @@ export async function askValue(question, hint) {
  */
 export async function updateTracker(t, onProgress = () => {}, autoOnly = false) {
   const name = subjectLabel(t);
-
+  debug("updateTracker", `tracker=${t.name} type=${t.type} autoOnly=${autoOnly} value=${JSON.stringify(t.value)}`);
   switch (t.type) {
     case "text": {
       // Clock/date: initial value once, then only elapsed minutes / days.
@@ -332,11 +337,12 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
     case "table": {
       const value = structuredClone(t.value ?? { rows: [] });
       const columns = (t.config.columns ?? []).map(normCol);
-
+      debug("updateTracker:table", `tracker=${t.name} rows=${value.rows.length} columns=${columns.map((c) => c.name).join(",")}`);
       // Step 1 — presence discovery: who is actually in the scene?
       // Only the roster discovers presence; other tables derive it
       // by character name from the roster (defined once).
       const roster = store.rosterTracker();
+      debug("updateTracker:table", `roster=${roster?.name ?? "none"} (this is roster: ${roster?.id === t.id})`);
       if (roster && roster.id !== t.id) {
         const map = store.presentByName();
         for (const row of value.rows) {
@@ -356,6 +362,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         .filter((n) => n && n.length < 40 && n.toLowerCase() !== playerName().toLowerCase() && !/^none$/i.test(n));
 
       const newNames = [];
+      debug("updateTracker:table", `presence discovery raw names=${JSON.stringify(names)}`);
       if (names.length) {
         // Merge: never delete a row — mark missing ones absent, add new ones.
         for (const row of value.rows) {
@@ -367,7 +374,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
             newNames.push(n);
           }
           // Link to the Codex: everyone present has, by definition, been met.
-          try { cx.ensurePerson(n, true); } catch (e) { console.error("[Chronicle] codex link:", e); }
+          try { cx.ensurePerson(n, true); } catch (e) { error("codex link", e); }
         }
       }
       }
@@ -385,6 +392,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
       return true;
     }
     default:
+      debug("updateTracker", `unknown type=${t.type} — no update`);
       return false;
   }
 }
@@ -393,6 +401,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
 async function fillRowFields(t, row, columns, onProgress) {
   // Shared table columns + this character's private extra fields.
   const allCols = [...columns, ...((row.extraCols ?? []).map(normCol))];
+  debug("fillRowFields", `tracker=${t.name} row=${row.name} columns=${allCols.map((c) => c.name).join(",")} fields=${JSON.stringify(row.fields ?? {})}`);
   for (const col of allCols) {
     if (row.fields?.[col.name] === null) continue; // switched off for this character
     // onlyVia columns (e.g. Bond) never change directly — code converts
@@ -435,6 +444,7 @@ async function fillRowFields(t, row, columns, onProgress) {
 
 /** Update ONE character row of a table tracker (the per-row \u21bb). */
 export async function updateTableRow(t, rowName, onProgress = () => {}) {
+  debug("updateTableRow", `tracker=${t.name} row=${rowName}`);
   const value = structuredClone(t.value ?? { rows: [] });
   const columns = (t.config.columns ?? []).map(normCol);
   const row = value.rows.find((r) => r.name === rowName);
@@ -460,6 +470,8 @@ function nameList(raw, excludeUser = true) {
 
 /** World discovery: find places mentioned in the scene, add as "known". */
 export async function discoverLocations(onProgress = () => {}) {
+  debug("discoverLocations", `known=${cx.locations().map((l) => l.name).join(",")}`);
+
   onProgress("World \u00b7 looking for places");
   const known = cx.locations().map((l) => l.name).join(", ") || "(none yet)";
   const raw = await askValue(
@@ -475,6 +487,7 @@ export async function discoverLocations(onProgress = () => {}) {
 
 /** People discovery: find people mentioned in the scene, add unmet. */
 export async function discoverPeople(onProgress = () => {}) {
+  debug("discoverPeople", `known=${cx.people().map((p) => p.name).join(",")}`);
   onProgress("People \u00b7 looking for people");
   const known = cx.people().map((p) => p.name).join(", ") || "(none yet)";
   const raw = await askValue(
@@ -529,6 +542,7 @@ export async function updateSectionEntries(sectionId, onProgress = () => {}) {
 /** The auto pass for the Codex (each part opt-in, off by default). */
 export async function updateCodexAuto(onProgress = () => {}) {
   const c = cx.codex();
+  debug("updateCodexAuto", `codex=${!!c} worldAuto=${c?.worldAuto} peopleAuto=${c?.peopleAuto} sections=${cx.sections().map((s) => `${s.name}:${s.autoUpdate}`).join(",")}`);
   if (!c) return;
   try {
     if (c.worldAuto) await discoverLocations(onProgress);
@@ -537,7 +551,7 @@ export async function updateCodexAuto(onProgress = () => {}) {
       if (s.autoUpdate) await updateSectionEntries(s.id, onProgress);
     }
   } catch (err) {
-    console.error("[Chronicle] codex auto:", err);
+    error("updateCodexAuto", err);
   }
 }
 
@@ -559,7 +573,8 @@ export async function updateCodexAuto(onProgress = () => {}) {
  */
 export async function editMessage(onProgress = () => {}) {
   const gen = settingsRoot().gen ?? {};
-  if (!gen.editorEnabled) return;
+  debug("editMessage", `editorEnabled=${gen.editorEnabled} editorUseOwnBody=${gen.editorUseOwnBody}`);
+  if (!gen.editorEnabled) { debug("editMessage", "editor off — skipping"); return; }
   const chat = ctx().chat ?? [];
   const last = chat[chat.length - 1];
   if (!last || last.is_user || last.is_system || !String(last.mes ?? "").trim()) return;
@@ -575,10 +590,11 @@ export async function editMessage(onProgress = () => {}) {
       responseLength: null,
     }), { useOwnBody: gen.editorUseOwnBody, bodyText: gen.editorCustomIncludeBody });
   } catch (err) {
-    console.error("[Chronicle] editor failed:", err);
+    error("editMessage", err);
     return;
   }
   const edited = cleanEdited(String(raw ?? ""));
+  debug("editMessage", `raw len=${String(raw ?? "").length} edited=${JSON.stringify(edited.slice(0, 120))} unchanged=${edited === last.mes}`);
   if (!edited || edited === last.mes) return;
   last.mes = edited;
   ctx().updateMessageBlock?.(chat.length - 1, last);
@@ -586,13 +602,15 @@ export async function editMessage(onProgress = () => {}) {
 }
 
 export async function runToolBatch(onProgress = () => {}, autoOnly = false, skipIds = null) {
+  debug("runToolBatch", `autoOnly=${autoOnly} skipIds=${skipIds ? [...skipIds].join(",") : "none"}`);
   const ordered = orderedTrackers();
+  debug("runToolBatch", `ordered=${ordered.map((t) => t.name).join(",")} todo=${ordered.filter((t) => t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id) && !(t.config?.rules?.dice || t.config?.rules?.tableSelect)).map((t) => t.name).join(",")}`);
   const todo = ordered.filter((t) => {
     const r = t.config?.rules ?? {};
     return t.aiCanUpdate && !(autoOnly && t.autoUpdate === false) && !skipIds?.has(t.id)
       && !(r.dice || r.tableSelect); // code-only: no tool
   });
-  if (!todo.length) { resolveCodeOnly(onProgress); return; }
+  if (!todo.length) { debug("runToolBatch", "no tools to call — resolveCodeOnly only"); resolveCodeOnly(onProgress); return; }
   const lines = todo.map((t, i) => {
     const cur = currentSummary(t);
     const hint = t.config?.genHint ? ` ${t.config.genHint}` : "";
@@ -614,8 +632,10 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   // (registerTools guards isToolCallingSupported), so quiet_prompt
   // is only a fallback there.
   const lastChat = ctx().chat ?? [];
+  debug("runToolBatch", `chat before batch=${chatPreview(lastChat)}`);
   const lastUser = [...lastChat].reverse().find((m) => m?.is_user && String(m.mes ?? "").trim());
   const lastAssistant = [...lastChat].reverse().find((m) => !m?.is_user && !m?.is_system && String(m.mes ?? "").trim());
+  debug("runToolBatch", `lastUser=${lastUser ? `${lastUser.name}: ${String(lastUser.mes).slice(0, 120)}` : "(none)"} lastAssistant=${lastAssistant ? `${lastAssistant.name}: ${String(lastAssistant.mes).slice(0, 120)}` : "(none)"}`);
   const statePrompt =
     `<<END OF THE STORY — DO NOT CONTINUE IT>>\n\n` +
     `[Chronicle state update — a separate task, not a reply]\n\n` +
@@ -637,15 +657,16 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     { role: "system", content: statePrompt },
   ];
   onProgress(`tool batch · ${todo.length} tools`);
-  console.debug("[Chronicle] tool batch:\n" + JSON.stringify(batchMessages));
+  debug("runToolBatch", `batchMessages=${JSON.stringify(batchMessages)}`);
   let rewritten = false;
   const unsubscribe = subscribeOnce("CHAT_COMPLETION_PROMPT_READY", (eventData) => {
     unsubscribe();
+    debug("CHAT_COMPLETION_PROMPT_READY", `eventData.chat=${Array.isArray(eventData?.chat) ? eventData.chat.length : "not array"}`);
     if (Array.isArray(eventData?.chat)) {
       const before = eventData.chat.length;
       eventData.chat.splice(0, eventData.chat.length, ...batchMessages);
       rewritten = true;
-      console.debug(`[Chronicle] batch prompt rewritten: ${before} -> ${eventData.chat.length} messages`);
+      debug("CHAT_COMPLETION_PROMPT_READY", `rewritten: ${before} -> ${eventData.chat.length} messages`);
     }
   });
   // Snapshot the chat so the batch's appended message(s) can be
@@ -655,6 +676,7 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
   // the live chat (and from any save that runs during the window).
   const chatRef = ctx().chat ?? [];
   const savedChat = [...chatRef];
+  debug("runToolBatch", `snapshot: chatRef=${chatPreview(chatRef)} savedChat[${savedChat.length}] — same array as global chat? ${chatRef === ctx().chat}`);
   // The batch must stay "normal" so ST runs its tool calls; the
   // generated message is then removed so the agent never shows up
   // in the main chat (quiet would skip tool execution).
@@ -663,8 +685,9 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     // is defined in the body itself, not injected here).
     await withAgentBody(() => ctx().generate("normal", { quiet_prompt: statePrompt, quietToLoud: false, quietName: "System", depth: 1 }));
   } catch (err) {
-    console.error("[Chronicle] tool batch failed:", err);
+    error("runToolBatch", err);
   } finally {
+    debug("runToolBatch:finally", `before restore chatRef=${chatPreview(chatRef)} savedChat[${savedChat.length}]`);
     unsubscribe();
     // Always restore: the generated batch message appended during
     // the truncated window must be dropped, not just when the
@@ -673,9 +696,11 @@ export async function runToolBatch(onProgress = () => {}, autoOnly = false, skip
     // the batch message, so without this the user sees it as a
     // recreated response.
     chatRef.splice(0, chatRef.length, ...savedChat);
+    debug("runToolBatch:finally", `after restore chatRef=${chatPreview(chatRef)} (savedChat[${savedChat.length}] — writer's last assistant still present: ${savedChat.some((m) => m === lastAssistant)})`);
     await ctx().saveChat?.();
+    debug("runToolBatch:finally", `after saveChat chatRef=${chatPreview(chatRef)}`);
     await ctx().printMessages?.();
-    console.debug(`[Chronicle] chat restored after tool batch; prompt rewritten: ${rewritten}`);
+    debug("runToolBatch:finally", `after printMessages chatRef=${chatPreview(chatRef)} prompt rewritten=${rewritten}`);
   }
   // Code-only trackers (dice, World Sim Event) resolve in code.
   resolveCodeOnly(onProgress);

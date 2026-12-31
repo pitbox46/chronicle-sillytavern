@@ -8,11 +8,14 @@
  * tracker `prompt` — the LLM proposes, code validates/clamps.
  */
 
+import { debug } from "./log.js";
+
 export function clamp(value, min, max) {
   let n = Number(value);
-  if (!Number.isFinite(n)) return min ?? max ?? 0;
+  if (!Number.isFinite(n)) { debug("clamp", `value=${value} non-finite -> ${min ?? max ?? 0}`); return min ?? max ?? 0; }
   if (min !== undefined) n = Math.max(min, n);
   if (max !== undefined) n = Math.min(max, n);
+  debug("clamp", `value=${value} -> ${n} (min=${min} max=${max})`);
   return n;
 }
 
@@ -26,7 +29,9 @@ const WEEKDAYS = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Frida
 
 /** Roll a die. `rand` is injectable for tests. */
 export function rollDice(sides, rand = Math.random) {
-  return Math.floor(rand() * sides) + 1;
+  const roll = Math.floor(rand() * sides) + 1;
+  debug("rollDice", `d${sides} -> ${roll}`);
+  return roll;
 }
 
 export function rollDiceMany(count, sides, rand = Math.random) {
@@ -53,9 +58,11 @@ export function dcBand(dc, bands = DC_BANDS) {
  *  roll + mods >= DC = Success, otherwise Failure. */
 export function diceOutcome(roll, dc, mods = 0, sides = 20) {
   const delta = roll + mods - dc;
-  if (roll === 1) return { tier: "Crit Failure", delta };
-  if (roll === sides) return { tier: "Crit Success", delta };
-  return delta >= 0 ? { tier: "Success", delta } : { tier: "Failure", delta };
+  const result = roll === 1 ? { tier: "Crit Failure", delta }
+    : roll === sides ? { tier: "Crit Success", delta }
+    : delta >= 0 ? { tier: "Success", delta } : { tier: "Failure", delta };
+  debug("diceOutcome", `roll=${roll} dc=${dc} mods=${mods} -> ${result.tier} (delta=${delta})`);
+  return result;
 }
 
 /** Parse a 12-hour clock ("04:20 PM") to minutes since midnight, or null. */
@@ -78,7 +85,8 @@ export function formatClock(minutes) {
 /** Advance a clock string by elapsed minutes (forward only). */
 export function advanceClock(value, minutes) {
   const base = parseClock(value);
-  if (base === null || !Number.isFinite(Number(minutes))) return value;
+  if (base === null || !Number.isFinite(Number(minutes))) { debug("advanceClock", `unparseable: ${value} +${minutes}`); return value; }
+  debug("advanceClock", `${value} +${minutes}min -> ${formatClock(base + Math.max(0, Number(minutes)))}`);
   return formatClock(base + Math.max(0, Number(minutes)));
 }
 
@@ -138,7 +146,8 @@ export function scoreModifier(value, tiers) {
  * `bounds` = { target: { min, max } } for clamping.
  */
 export function applyPeriodic(row, rule, ct, bounds = {}) {
-  if (!rule || ct % rule.every !== 0) return row;
+  if (!rule || ct % rule.every !== 0) { debug("applyPeriodic", `no trigger (ct=${ct} every=${rule?.every})`); return row; }
+  debug("applyPeriodic", `ct=${ct} every=${rule.every} field=${rule.field} threshold=${rule.threshold} delta=${rule.delta}`);
   const fieldVal = Number(row[rule.field] ?? 0);
   if (fieldVal >= rule.threshold) {
     const target = rule.target ?? rule.field;
@@ -163,7 +172,8 @@ export function applyPeriodic(row, rule, ct, bounds = {}) {
  */
 export function applyDelta(row, field, delta, via, rules = {}) {
   const r = rules[field] ?? {};
-  if (delta > 0 && r.onlyVia && via !== r.onlyVia) return row;
+  debug("applyDelta", `field=${field} delta=${delta} via=${via} onlyVia=${r.onlyVia ?? "-"}`);
+  if (delta > 0 && r.onlyVia && via !== r.onlyVia) { debug("applyDelta", `blocked by onlyVia=${r.onlyVia}`); return row; }
   return {
     ...row,
     [field]: clampInt((Number(row[field] ?? 0) + delta), r.min ?? -Infinity, r.max ?? Infinity),
@@ -174,6 +184,7 @@ export function applyDelta(row, field, delta, via, rules = {}) {
 
 /** Age bullets by `by`; delete unlocked at age >= deleteAt. Locked stay frozen. */
 export function ageBullets(bullets, { by = 1, deleteAt = 10, lockedFrozen = true } = {}) {
+  debug("ageBullets", `${bullets.length} bullets, by=${by} deleteAt=${deleteAt}`);
   return bullets
     .map((b) => (b.locked && lockedFrozen ? b : { ...b, age: (Number(b.age) || 0) + by }))
     .filter((b) => b.locked || (Number(b.age) || 0) < deleteAt);
@@ -189,11 +200,14 @@ export function capList(items, max) {
 
 /** Duo table when few named NPCs or no off-screen NPCs; else standard. */
 export function selectTable(namedCount, offScreenCount, tables) {
+  debug("selectTable", `named=${namedCount} offScreen=${offScreenCount} -> ${namedCount <= 2 || offScreenCount === 0 ? "duo" : "standard"}`);
   if (namedCount <= 2 || offScreenCount === 0) return tables.duo ?? tables.standard;
   return tables.standard ?? tables.duo;
 }
 
 /** Look up an event for a roll in a [{min,max,event}] table. */
 export function eventFromTable(table, roll) {
-  return table.find((e) => roll >= e.min && roll <= e.max)?.event ?? "CALM";
+  const event = table.find((e) => roll >= e.min && roll <= e.max)?.event ?? "CALM";
+  debug("eventFromTable", `roll=${roll} -> ${event}`);
+  return event;
 }

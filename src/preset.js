@@ -9,12 +9,14 @@
 
 import { createTracker, isTemperature } from "./schema.js";
 import { state, persist, trackers } from "./store.js";
+import { debug, error } from "./log.js";
 
 /** Load a preset definition (parsed JSON) into the chat. */
 export function loadPresetDefinition(def) {
   const s = state();
+  debug("loadPresetDefinition", `state=${!!s} def.trackers=${Array.isArray(def?.trackers) ? def.trackers.length : "missing"}`);
   if (!s || !def || !Array.isArray(def.trackers)) {
-    console.error("[Chronicle] loadPresetDefinition rejected: no chat open or no trackers array");
+    error("loadPresetDefinition", "rejected: no chat open or no trackers array");
     return false;
   }
   s.trackers = def.trackers.map((t) => createTracker(t.name, t.type, {
@@ -35,6 +37,7 @@ export function loadPresetDefinition(def) {
 /** Export current trackers as a preset definition JSON string. */
 export function exportPreset() {
   const s = state();
+  debug("exportPreset", `state=${!!s} trackers=${trackers().length}`);
   return JSON.stringify({
     name: "Chronicle preset",
     version: 1,

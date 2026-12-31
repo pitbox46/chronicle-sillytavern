@@ -8,8 +8,10 @@
 import { TYPES } from "../schema.js";
 import * as store from "../store.js";
 import { el } from "./cards.js";
+import { debug } from "../log.js";
 
 export function openTrackerDialog(existing, onDone) {
+  debug("openTrackerDialog", `existing=${existing ? `${existing.name} (${existing.type})` : "new"}`);
   document.getElementById("chr-dialog")?.remove();
 
   const overlay = el("div", "chr-overlay");
@@ -94,8 +96,9 @@ export function openTrackerDialog(existing, onDone) {
   box.appendChild(actions);
 
   save.addEventListener("click", () => {
+    debug("openTrackerDialog:save", `name=${nameInput.value.trim()} type=${typeSelect.value}`);
     const name = nameInput.value.trim();
-    if (!name) { nameInput.focus(); return; }
+    if (!name) { debug("openTrackerDialog:save", "empty name — refocusing input"); nameInput.focus(); return; }
     const config = {
       subject: subjectInput.value.trim(),
       genHint: hintInput.value.trim(),
@@ -117,7 +120,7 @@ export function openTrackerDialog(existing, onDone) {
     overlay.remove();
     onDone();
   });
-  cancel.addEventListener("click", () => overlay.remove());
+  cancel.addEventListener("click", () => { debug("openTrackerDialog:cancel"); overlay.remove(); });
   overlay.addEventListener("click", (e) => { if (e.target === overlay) overlay.remove(); });
 
   overlay.appendChild(box);

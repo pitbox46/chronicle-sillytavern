@@ -15,6 +15,7 @@ import { el } from "./cards.js";
 import * as cx from "../codex.js";
 import { on, emit } from "../bus.js";
 import { ctx, settingsRoot, saveSettings } from "../ctx.js";
+import { debug, error } from "../log.js";
 import {
   discoverLocations, discoverPeople, updateLocationDesc,
   updatePersonDesc, updateEntryDesc, updateSectionEntries,
@@ -40,6 +41,7 @@ const prog = (label) => emit("gen-progress", label);
 /* ==================== mount / toggle ==================== */
 
 export function mountCodexStrip() {
+  debug("mountCodexStrip", `extensionsMenu=${!!document.getElementById("extensionsMenu")}`);
   const menu = document.getElementById("extensionsMenu");
   const item = document.createElement("div");
   item.className = "list-group-item flex-container flexGap5 interactable";
@@ -93,11 +95,12 @@ function applyState() {
 /* ==================== render ==================== */
 
 export function render() {
-  if (!panel || panel.classList.contains("chr-hidden")) return;
+  debug("codex:render", `panel=${!!panel} hidden=${panel?.classList.contains("chr-hidden")} codex=${!!cx.codex()} sections=${cx.sections().length} locations=${cx.locations().length} people=${cx.people().length}`);
+  if (!panel || panel.classList.contains("chr-hidden")) { debug("codex:render", "hidden — skipping"); return; }
   try {
     renderInner();
   } catch (err) {
-    console.error("[Chronicle] codex render crashed:", err);
+    error("codex:render", err);
     panel.replaceChildren();
     const msg = el("p", "chr-hint");
     msg.style.color = "#d06a5f";
@@ -182,6 +185,7 @@ const STATUS_NEXT = { visited: "known", known: "unknown", unknown: "visited" };
 const STATUS_ICON = { visited: "✓", known: "•", unknown: "?" };
 
 function worldSection() {
+  debug("worldSection", `worldOpen=${cfg().worldOpen} worldAuto=${cx.meta().worldAuto} locations=${cx.locations().length}`);
   const m = cx.meta();
   const gen = iconBtn("↻", "Scan the recent scene for new places (adds, never deletes)");
   gen.classList.add("chr-gen");
@@ -289,6 +293,7 @@ function locationEditor(loc) {
 /* ==================== PEOPLE ==================== */
 
 function peopleSection() {
+  debug("peopleSection", `peopleOpen=${cfg().peopleOpen} peopleAuto=${cx.meta().peopleAuto} people=${cx.people().length}`);
   const m = cx.meta();
   const userName = ctx().name1 || "You";
 
@@ -413,6 +418,7 @@ function personEditor(p) {
 /* ==================== CUSTOM SECTIONS ==================== */
 
 function customSection(s) {
+  debug("customSection", `section=${s.name} open=${s.open !== false} autoUpdate=${s.autoUpdate} entries=${cx.entryTree(s.id).length}`);
   const isOpen = s.open !== false;
 
   const gen = iconBtn("↻", `Update every 👁 entry in "${s.name}" from the scene`);

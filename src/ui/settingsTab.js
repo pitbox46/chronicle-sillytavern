@@ -10,9 +10,11 @@
 import { settingsRoot, saveSettings } from "../ctx.js";
 import { refreshInjection } from "../inject.js";
 import { emit } from "../bus.js";
+import { debug, error } from "../log.js";
 
 export function genSettings() {
   const root = settingsRoot();
+  debug("genSettings", `enabled=${root.enabled ?? true} panelWidth=${root.panelWidth ?? 380} ctxMsgs=${root.gen?.contextMessages ?? 6} autoUpdate=${root.gen?.autoUpdate ?? false} reasoningEffort=${root.gen?.reasoningEffort ?? "auto"} uiScale=${root.uiScale ?? 13}`);
   root.enabled ??= true;
   root.panelWidth ??= 380;
   root.gen ??= {};
@@ -40,7 +42,8 @@ export function mountSettingsTab() {
   const host =
     document.getElementById("extensions_settings2") ||
     document.getElementById("extensions_settings");
-  if (!host) return;
+  debug("mountSettingsTab", `host=${!!host} cfg.enabled=${genSettings().enabled} panelWidth=${genSettings().panelWidth}`);
+  if (!host) { debug("mountSettingsTab", "no host element — skipping"); return; }
 
   const cfg = genSettings();
   applyAccent(cfg.accentColor);
@@ -134,6 +137,7 @@ export function mountSettingsTab() {
   host.appendChild(wrap);
 
   wrap.querySelector("#chr-enabled").addEventListener("change", (e) => {
+    debug("settings:enabled", `checked=${e.target.checked}`);
     genSettings().enabled = e.target.checked;
     saveSettings();
     refreshInjection();
@@ -249,7 +253,7 @@ export function mountSettingsTab() {
       const { render } = await import("./panel.js");
       render();
     } catch (err) {
-      console.error("[Chronicle] file import failed:", err);
+      error("settings:file import", err);
       alert(`Preset import failed: ${err.message}`);
     }
   });
@@ -257,6 +261,7 @@ export function mountSettingsTab() {
     import("../preset.js").then(({ exportPreset }) => {
       const json = exportPreset();
       if (navigator.clipboard?.writeText) navigator.clipboard.writeText(json).catch(() => {});
+      debug("settings:export", `len=${json.length}`);
       console.log("[Chronicle] exported preset:\n" + json);
     });
   });

@@ -11,6 +11,7 @@ import * as store from "../store.js";
 import { normCol, isTemperature } from "../schema.js";
 import { emit } from "../bus.js";
 import { updateTableRow } from "../generate.js";
+import { debug } from "../log.js";
 
 /* ---------- tiny DOM helpers ---------- */
 
@@ -26,6 +27,7 @@ export function el(tag, cls, text) {
  * commits on Enter/blur, cancels on Escape.
  */
 function editable(display, current, onCommit, { multiline = false, placeholder = "—" } = {}) {
+  debug("editable", `current=${JSON.stringify(String(current ?? "").slice(0, 80))} multiline=${multiline}`);
   display.classList.add("chr-editable");
   if (String(current ?? "").trim() === "") display.classList.add("chr-empty");
   display.textContent = String(current ?? "") || placeholder;
@@ -64,6 +66,7 @@ const num = (v, fallback = 0) => {
 /* ---------- type renderers (each returns the card body) ---------- */
 
 function renderText(t, rerender) {
+  debug("renderText", `tracker=${t.name} value=${JSON.stringify(t.value)}`);
   const body = el("div", "chr-body");
   const row = el("div", "chr-inline");
   row.appendChild(editable(el("div", "chr-value"), t.value, (v) => {
@@ -204,6 +207,7 @@ function fmtInt(n) {
 }
 
 function renderTable(t, rerender) {
+  debug("renderTable", `tracker=${t.name} rows=${(t.value ?? { rows: [] }).rows.length} columns=${(t.config.columns ?? []).map((c) => c.name).join(",")}`);
   const body = el("div", "chr-body");
   const v = t.value ?? { rows: [] };
   const columns = (t.config.columns ?? []).map(normCol);
@@ -345,6 +349,7 @@ function renderTable(t, rerender) {
 
   const actions = el("div", "chr-inline");
   actions.appendChild(addRow("+ character", (name) => {
+    debug("renderTable:+ character", `tracker=${t.name} name=${name}`);
     const copy = structuredClone(v);
     copy.rows.push({ name, present: true, fields: {} });
     store.setValue(t.id, copy);
@@ -393,6 +398,7 @@ function renderTable(t, rerender) {
 
 /** A "+ something" button that turns into an input. */
 function addRow(label, onCommit) {
+  debug("addRow", `label=${label}`);
   const btn = el("button", "chr-add", label);
   btn.addEventListener("click", () => {
     const input = el("input", "chr-edit-input");

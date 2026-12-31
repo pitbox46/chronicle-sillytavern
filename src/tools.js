@@ -18,6 +18,7 @@ import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving, toolName } from "./helpers.js";
 import { emit } from "./bus.js";
+import { debug } from "./log.js";
 
 /** Whether any Chronicle tool was invoked since the last reset,
  *  and how many invocations have run (for quiescence polling:
@@ -25,7 +26,10 @@ import { emit } from "./bus.js";
 let toolsUsed = false;
 let toolCount = 0;
 let invokedIds = new Set();
-export function resetToolsUsed() { toolsUsed = false; toolCount = 0; invokedIds.clear(); }
+export function resetToolsUsed() {
+  debug("resetToolsUsed", `prev used=${toolsUsed} count=${toolCount} invoked=${[...invokedIds].join(",")}`);
+  toolsUsed = false; toolCount = 0; invokedIds.clear();
+}
 export function toolsUsedThisTurn() { return toolsUsed; }
 export function toolCountThisTurn() { return toolCount; }
 /** Tracker ids invoked since the last reset — used to fill only
@@ -57,6 +61,7 @@ function columnParam(col) {
  * integer, clamped by min/max; table tools take rows.
  */
 export function buildParameters(t) {
+  debug("buildParameters", `tracker=${t.name} type=${t.type} value=${JSON.stringify(t.value)}`);
   const r = t.config?.rules ?? {};
   // Clock/date: initial value once, then only elapsed minutes / days.
   if (isClock(t)) {
@@ -122,11 +127,13 @@ export function buildParameters(t) {
  * proposes roll/values. Returns true if a value was written.
  */
 export function applyToolCall(t, args = {}) {
+  debug("applyToolCall", `tracker=${t.name} type=${t.type} args=${JSON.stringify(args)}`);
   const r = t.config?.rules ?? {};
   const columns = (t.config.columns ?? []).map(normCol);
   toolsUsed = true;
   toolCount++;
   invokedIds.add(t.id);
+  debug("applyToolCall", `count=${toolCount} invoked=${[...invokedIds].join(",")}`);
 
   // Clock: initial value once, then forward-only elapsed minutes.
   if (isClock(t)) {
@@ -234,6 +241,7 @@ export function applyToolCall(t, args = {}) {
       return true;
     }
     case "table": {
+      debug("applyToolCall:table", `tracker=${t.name} rows=${Array.isArray(args.rows) ? args.rows.length : "not array"}`);
       if (!Array.isArray(args.rows)) return false;
       const value = structuredClone(t.value ?? { rows: [] });
       const newNames = [];
@@ -278,7 +286,7 @@ let registeredNames = new Set();
  */
 export function registerTools() {
   unregisterTools(); // clear previous set first (register overwrites, but stale names linger)
-  console.log("[Chronicle] ToolManager.isToolCallingSupported:", ToolManager.isToolCallingSupported());
+  debug("registerTools", `isToolCallingSupported=${ToolManager.isToolCallingSupported()} trackers=${store.trackers().length}`);
   for (const t of store.trackers()) {
     if (!t.aiCanUpdate) continue;
     // Code-only trackers (dice rolls, tableSelect) are
@@ -293,16 +301,17 @@ export function registerTools() {
       displayName: `Chronicle: ${t.name}`,
       description: `${inc}Update the "${t.name}" tracker. ${t.config?.genHint || ""}`,
       parameters: buildParameters(t),
-      action: async (args) => { console.log("[Chronicle] tool invoked:", toolName(t), args); applyToolCall(t, args); emit("chronicle-updated"); emit("codex-render"); return "ok"; },
+      action: async (args) => { debug("tool invoked", `name=${toolName(t)} args=${JSON.stringify(args)}`); applyToolCall(t, args); emit("chronicle-updated"); emit("codex-render"); return "ok"; },
       // Stealth: no toast per invocation (19 toasts flooded the UI).
       formatMessage: () => null,
       stealth: true,
     });
   }
-  console.log("[Chronicle] registered", store.trackers().filter((t) => t.aiCanUpdate).length, "tools");
+  debug("registerTools", `registered ${store.trackers().filter((t) => t.aiCanUpdate).length} tools (names=${[...registeredNames].join(",")})`);
 }
 
 export function unregisterTools() {
+  debug("unregisterTools", `names=${[...registeredNames].join(",")}`);
   for (const name of registeredNames) ToolManager.unregisterFunctionTool(name);
   registeredNames.clear();
 }
