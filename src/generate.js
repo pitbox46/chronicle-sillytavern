@@ -10,7 +10,7 @@
  */
 
 import { ctx, settingsRoot, withAgentBody } from "./ctx.js";
-import { normCol } from "./schema.js";
+import { normCol, isTemperature } from "./schema.js";
 import * as cx from "./codex.js";
 import * as store from "./store.js";
 import {
@@ -422,7 +422,7 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         store.setValue(t.id, event);
         return true;
       }
-      if (name === "Temperature") {
+      if (isTemperature(t)) {
         onProgress(name);
         const v = await askValue(
           currentLine(name, t.value),

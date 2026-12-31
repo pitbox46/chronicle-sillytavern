@@ -7,7 +7,7 @@
  * Codex and the turn counter on load.
  */
 
-import { createTracker } from "./schema.js";
+import { createTracker, isTemperature } from "./schema.js";
 import { state, persist, trackers } from "./store.js";
 
 /** Load a preset definition (parsed JSON) into the chat. */
@@ -18,7 +18,7 @@ export function loadPresetDefinition(def) {
     return false;
   }
   s.trackers = def.trackers.map((t) => createTracker(t.name, t.type, {
-    unit: t.unit ?? (t.name === "Temperature" ? "°F" : ""),
+    unit: t.unit ?? (isTemperature({ name: t.name }) ? "°F" : ""),
     genHint: t.prompt ?? "",
     min: t.min ?? null,
     max: t.max ?? 100,

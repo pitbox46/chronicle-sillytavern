@@ -14,7 +14,7 @@
 
 import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
-import { normCol } from "./schema.js";
+import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
 import { clampColumn, applyTablePostRules, ageAndCapBullets, prunePreserving } from "./generate.js";
 import { emit } from "./bus.js";
@@ -85,7 +85,7 @@ export function buildParameters(t) {
   switch (t.type) {
     case "text":
       // Temperature is numeric-only: a plain number in °F, no unit symbol.
-      if (t.name === "Temperature") {
+      if (isTemperature(t)) {
         return { type: "object", additionalProperties: false, properties: {
           value: { type: "integer", description: `Temperature in °F — number only, no unit symbol (e.g. 72)` } }, required: ["value"] };
       }
@@ -157,7 +157,7 @@ export function applyToolCall(t, args = {}) {
 
   switch (t.type) {
     case "text": {
-      if (t.name === "Temperature") {
+      if (isTemperature(t)) {
         // Strictly numeric: accept a number or a numeric string,
         // strip any trailing °F, and store the plain number.
         const n = Number(String(args.value ?? "").trim().replace(/°F$/, ""));

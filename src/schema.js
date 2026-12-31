@@ -25,6 +25,10 @@ export const TYPES = {
  * kind: "text" (default), "int" (signed number, e.g. Relationship +15/-8),
  * or "percent" (0-100, rendered with %).
  */
+/** Temperature is a numeric text tracker: the model reports a plain
+ *  number in °F and code renders the unit suffix. */
+export function isTemperature(t) { return t?.name === "Temperature"; }
+
 export function normCol(c) {
   return typeof c === "string" ? { name: c, kind: "text" } : { kind: "text", ...c };
 }

@@ -135,8 +135,9 @@ export function moveTracker(id, direction) {
 export function updateTracker(id, patch) {
   const t = getTracker(id);
   if (!t) return;
-  if (patch.config) { Object.assign(t.config, patch.config); delete patch.config; }
-  Object.assign(t, patch);
+  if (patch.config) Object.assign(t.config, patch.config);
+  const { config, ...rest } = patch;
+  Object.assign(t, rest);
   persist();
 }
 

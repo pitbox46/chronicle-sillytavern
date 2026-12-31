@@ -8,7 +8,7 @@
  */
 
 import * as store from "../store.js";
-import { normCol } from "../schema.js";
+import { normCol, isTemperature } from "../schema.js";
 import { emit } from "../bus.js";
 import { updateTableRow } from "../generate.js";
 
@@ -70,7 +70,7 @@ function renderText(t, rerender) {
     store.setValue(t.id, v); rerender();
   }));
   // Don't double °F when the stored value already carries it.
-  const unit = t.config.unit || (t.name === "Temperature" ? "°F" : "");
+  const unit = t.config.unit || (isTemperature(t) ? "°F" : "");
   if (unit && !String(t.value ?? "").trim().endsWith("°F")) row.appendChild(el("span", "chr-unit", unit));
   body.appendChild(row);
   return body;
