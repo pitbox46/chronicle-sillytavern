@@ -10,8 +10,10 @@
 
 export function clamp(value, min, max) {
   const n = Number(value);
-  if (!Number.isFinite(n)) return min;
-  return Math.max(min, Math.min(max, n));
+  if (!Number.isFinite(n)) return min ?? max ?? 0;
+  if (min !== undefined) n &&= Math.max(min, n);
+  if (max !== undefined) n &&= Math.min(max, n);
+  return n;
 }
 
 export function clampInt(value, min, max) {
@@ -80,9 +82,7 @@ export function advanceClock(value, minutes) {
 export function parseDateParts(value) {
   const m = String(value ?? "").trim().match(/([A-Z][a-z]+)\s+(\d{1,2}),\s*(\d{4})/);
   if (!m) return null;
-  const months = ["January", "February", "March", "April", "May", "June",
-    "July", "August", "September", "October", "November", "December"];
-  const mi = months.indexOf(m[1]);
+  const mi = MONTHS.indexOf(m[1]);
   if (mi === -1) return null;
   return { month: mi, day: Number(m[2]), year: Number(m[3]) };
 }
@@ -100,12 +100,9 @@ export function advanceDate(value, days) {
   if (parts) {
     const d = new Date(Date.UTC(parts.year, parts.month, parts.day) + n * 86400000);
     const dayMatch = String(value ?? "").trim().match(/^Day\s+(\d+)/);
-    const weekdays = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
-    const months = ["January", "February", "March", "April", "May", "June",
-      "July", "August", "September", "October", "November", "December"];
-    const datePart = `${months[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
+    const datePart = `${MONTHS[d.getUTCMonth()]} ${d.getUTCDate()}, ${d.getUTCFullYear()}`;
     return dayMatch
-      ? `Day ${Number(dayMatch[1]) + n} - ${weekdays[d.getUTCDay()]}, ${datePart}`
+      ? `Day ${Number(dayMatch[1]) + n} - ${WEEKDAYS[d.getUTCDay()]}, ${datePart}`
       : datePart;
   }
   const base = Date.parse(String(value ?? "").trim());

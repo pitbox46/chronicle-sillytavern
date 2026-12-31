@@ -4,6 +4,7 @@ import {
   clamp, clampInt, rollDice, rollDiceMany, dcBand, diceOutcome,
   scoreModifier, applyPeriodic, applyDelta, ageBullets, capList,
   selectTable, eventFromTable, advanceClock, advanceDate,
+  parseDateParts, isDateValue, isClock, isDate,
 } from "../src/rules.js";
 
 describe("clamps and dice", () => {
@@ -44,6 +45,24 @@ describe("DC bands and outcomes", () => {
     assert.equal(advanceDate("2026-01-01", 2), "2026-01-03");
     assert.equal(advanceDate("2026-12-31", 1), "2027-01-01");
     assert.equal(advanceDate("2026-01-01", -5), "2026-01-01"); // no backwards
+    assert.equal(advanceDate("Day 1 - Monday, September 14, 2024", 1), "Day 2 - Sunday, September 15, 2024");
+    assert.equal(advanceDate("September 14, 2024", 1), "September 15, 2024");
+  });
+  it("date parsing and name detection", () => {
+    assert.deepEqual(parseDateParts("Day 1 - Monday, September 14, 2024"), { month: 8, day: 14, year: 2024 });
+    assert.equal(parseDateParts("not a date"), null);
+    assert.equal(isDateValue("2026-01-01"), true);
+    assert.equal(isDateValue("September 14, 2024"), true);
+    assert.equal(isDateValue("14/09/2024"), false);
+    assert.equal(isClock({ name: "Time", config: {} }), true);
+    assert.equal(isDate({ name: "Date", config: {} }), true);
+    assert.equal(isClock({ name: "Weather", config: {} }), false);
+  });
+  it("clamp tolerates undefined bounds", () => {
+    assert.equal(clamp(10, undefined, 20), 10);
+    assert.equal(clamp(30, undefined, 20), 20);
+    assert.equal(clamp(10, 5, undefined), 10);
+    assert.equal(clampInt(10, undefined, undefined), 10);
   });
   it("scoreModifier tiers", () => {
     const tiers = [{ min: 15, mod: 4 }, { min: 8, mod: 2 }, { min: 4, mod: 1 },
