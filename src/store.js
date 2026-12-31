@@ -73,7 +73,8 @@ export function getTracker(id) {
  * here — every other table tracker derives it by character name.
  */
 export function rosterTracker() {
-  return trackers().find((t) => t.type === "table") ?? null;
+  return trackers().find((t) => t.type === "table" && t.name === "Present Characters")
+    ?? trackers().find((t) => t.type === "table") ?? null;
 }
 
 /** name (lowercased) -> present, from the roster only. */

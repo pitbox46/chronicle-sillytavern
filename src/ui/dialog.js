@@ -74,7 +74,7 @@ export function openTrackerDialog(existing, onDone) {
     opts.appendChild(wrap("AI guidance (optional \u2014 extra rules for the \u21bb question)", hintInput));
     if (type === "table" && !existing) {
       opts.appendChild(el("p", "chr-hint",
-        "Columns start as Appearance / Demeanor / Relationship / Thoughts — add or remove them on the card."));
+        "No columns by default — add one with + column on the card."));
     }
   }
   typeSelect.addEventListener("change", renderOpts);
@@ -104,7 +104,7 @@ export function openTrackerDialog(existing, onDone) {
       keepLast: Math.max(0, parseInt(keepInput.value, 10) || 0),
       columns: existing?.config?.columns
         ?? (typeSelect.value === "table"
-            ? ["Appearance", "Demeanor", "Relationship", "Thoughts"] : []),
+            ? [] : []),
     };
     if (existing) {
       store.updateTracker(existing.id, {

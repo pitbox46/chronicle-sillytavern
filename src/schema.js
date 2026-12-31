@@ -83,8 +83,9 @@ export function defaultTrackers() {
   }));
   t.push(createTracker("Recent Events", "list", { keepLast: 5 }, false));
   t.push(createTracker("Inventory", "list"));
-  t.push(createTracker("Present Characters", "table", {
-    columns: ["Appearance", "Demeanor", { name: "Relationship", kind: "int" }, "Thoughts"],
-  }));
+  // Presence-only: which characters are in the scene. Appearance,
+  // Demeanor and Thoughts live in the character card / Thoughts
+  // state; Relationship lives in Bonds.
+  t.push(createTracker("Present Characters", "table", { columns: [] }));
   return t;
 }
