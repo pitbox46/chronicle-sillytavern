@@ -177,10 +177,16 @@ function serializeBullet(b) {
 }
 
 /** Normalized identity of a bullet: its description only, lowercased
- *  with punctuation/whitespace collapsed — so "Mira's sword" and
- *  "Mira's sword." (or w/a variants) count as the same gun. */
+ *  with punctuation/whitespace collapsed and possessives dropped —
+ *  so "Mira's sword", "Mira's sword." and "Mira sword" (or w/a
+ *  variants) count as the same gun. */
 export function normalizeBulletKey(text) {
-  return String(text ?? "").toLowerCase().replace(/[^\w\s]/g, " ").replace(/\s+/g, " ").trim();
+  return String(text ?? "")
+    .replace(/['’]s\b/gi, "")
+    .toLowerCase()
+    .replace(/[^\w\s]/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 /** Keep the first bullet per normalized description, dropping later
@@ -245,13 +251,68 @@ export function ageAndCapBullets(t, items) {
   return capBullets(t, aged);
 }
 
-/** Prune a list to max entries, preserving items with the given prefix. */
+/** Remove ONE bullet by normalized description (exact wording only
+ *  up to case/punctuation/possessives — never rewrites a bullet). */
+export function removeBullet(items, rawDesc) {
+  const key = normalizeBulletKey(rawDesc);
+  if (!key) return items;
+  return items.filter((i) => normalizeBulletKey(parseBullet(i).text) !== key);
+}
+
+/** Prune a list to max entries, preserving items with the given prefix.
+ *  Drops the OLDEST non-preserved entry first, one at a time, until
+ *  at max — preserved entries are never dropped, even if they
+ *  alone exceed max. Order is preserved. */
 export function prunePreserving(items, max, prefix) {
-  if (items.length <= max) return items;
-  const kept = items.filter((i) => String(i).startsWith(prefix));
-  const rest = items.filter((i) => !String(i).startsWith(prefix));
-  const overflow = items.length - max;
-  return [...kept, ...rest.slice(overflow)];
+  const result = [...items];
+  while (result.length > max) {
+    const idx = result.findIndex((i) => !String(i).trim().startsWith(prefix));
+    if (idx < 0) break; // all preserved — never prune them
+    result.splice(idx, 1);
+  }
+  return result;
+}
+
+/** Whether a notebook entry is tagged [R], [T], or [D]. */
+export function isNotebookTagged(entry) {
+  return /^\s*\[(R|T|D)\]\s+\S/.test(String(entry ?? ""));
+}
+
+/** Normalized identity of a notebook entry: content after the tag,
+ *  case/punctuation/possessive-insensitive — so "[T] Mira's sword"
+ *  and "[D] Mira sword" count as the same entry. */
+export function normalizeNotebookKey(entry) {
+  return normalizeBulletKey(String(entry ?? "").replace(/^\s*\[(?:R|T|D)\]\s*/, ""));
+}
+
+/** Enforce the notebook invariant on a list: drop untagged entries,
+ *  dedup by content (first occurrence wins), then prune non-[R]
+ *  entries oldest-first when over max (never prune [R]). */
+export function normalizeNotebookEntries(items, max, preservePrefix = "[R]") {
+  debug("normalizeNotebookEntries", `items=${items.length} max=${max}`);
+  const seen = new Set();
+  const deduped = [];
+  for (const raw of items) {
+    const entry = String(raw ?? "").trim();
+    if (!entry || !isNotebookTagged(entry)) {
+      debug("normalizeNotebookEntries", `dropped untagged: ${JSON.stringify(entry)}`);
+      continue;
+    }
+    const key = normalizeNotebookKey(entry);
+    if (!key || seen.has(key)) {
+      debug("normalizeNotebookEntries", `dropped duplicate: ${JSON.stringify(entry)}`);
+      continue;
+    }
+    seen.add(key);
+    deduped.push(entry);
+  }
+  return prunePreserving(deduped, max, preservePrefix);
+}
+
+/** Notebook invariant for a tracker: tagged, deduped, pruned. */
+export function applyNotebookRules(t, items) {
+  const nb = t.config?.rules?.notebook;
+  return normalizeNotebookEntries(items, nb?.max ?? t.config?.keepLast ?? 10, nb?.preservePrefix ?? "[R]");
 }
 
 /* ---------- scene / ordering ---------- */

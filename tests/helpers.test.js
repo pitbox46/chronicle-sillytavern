@@ -1,6 +1,6 @@
 import { describe, it } from "node:test";
 import assert from "node:assert";
-import { ageAndCapBullets, dedupAndCapBullets, addBullet, normalizeBulletKey } from "../src/helpers.js";
+import { ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, prunePreserving, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, applyNotebookRules, normalizeNotebookEntries } from "../src/helpers.js";
 
 const gun = {
   name: "Chekhov's Gun",
@@ -43,5 +43,52 @@ describe("Chekhov bullet dedup", () => {
     const aged = ageAndCapBullets(gun, ["Mira's sword (w2, a3/10)"]);
     const out = dedupAndCapBullets(gun, addBullet(aged, "New hook (w1, a0/10)"));
     assert.deepEqual(out, ["Mira's sword (w2, a4/10)", "New hook (w1, a0/10)"]);
+  });
+  it("normalizeBulletKey treats possessives as the same description", () => {
+    assert.equal(normalizeBulletKey("Mira's sword"), normalizeBulletKey("Mira sword"));
+    assert.equal(normalizeBulletKey("Mira's sword."), normalizeBulletKey("Mira sword"));
+  });
+  it("removeBullet drops a stale bullet by normalized description only", () => {
+    const items = ["Mira's sword (w2, a3/10)", "Loose hook (w1, a2/10)"];
+    assert.deepEqual(removeBullet(items, "Mira sword"), ["Loose hook (w1, a2/10)"]);
+    assert.deepEqual(removeBullet(items, "No such hook"), items);
+  });
+});
+
+describe("GM's Notebook pruning", () => {
+  const nb = {
+    name: "GM's Notebook",
+    config: { keepLast: 10, rules: { notebook: { max: 10, preservePrefix: "[R]" } } },
+  };
+  it("isNotebookTagged requires [R], [T] or [D] plus text", () => {
+    assert.equal(isNotebookTagged("[R] Keep this"), true);
+    assert.equal(isNotebookTagged("[T] Thread"), true);
+    assert.equal(isNotebookTagged("[D] Check"), true);
+    assert.equal(isNotebookTagged("Untagged entry"), false);
+    assert.equal(isNotebookTagged("[X] Nope"), false);
+    assert.equal(isNotebookTagged("[R]"), false);
+  });
+  it("normalizeNotebookEntries drops untagged and dedups by content", () => {
+    assert.deepEqual(
+      normalizeNotebookEntries(["Untagged", "[T] Mira's sword", "[D] Mira sword", "[R] Keep"], 10),
+      ["[T] Mira's sword", "[R] Keep"],
+    );
+  });
+  it("prunePreserving drops oldest non-[R] first and never [R]", () => {
+    const entries = ["[T] Old thread", "[R] Reminder", "[T] Middle", "[D] Debug", "[T] New"];
+    assert.deepEqual(prunePreserving(entries, 3, "[R]"), ["[R] Reminder", "[D] Debug", "[T] New"]);
+    // All preserved: stays over max (never prune [R]).
+    assert.deepEqual(prunePreserving(["[R] One", "[R] Two"], 1, "[R]"), ["[R] One", "[R] Two"]);
+    // Under max: untouched, order preserved.
+    assert.deepEqual(prunePreserving(["[T] A", "[R] B"], 10, "[R]"), ["[T] A", "[R] B"]);
+  });
+  it("applyNotebookRules prunes over 10, preserving [R]", () => {
+    const entries = Array.from({ length: 12 }, (_, i) => `[T] Thread ${i}`);
+    entries[2] = "[R] Reminder";
+    const out = applyNotebookRules(nb, entries);
+    assert.equal(out.length, 10);
+    assert.ok(out.includes("[R] Reminder"));
+    assert.ok(!out.includes("[T] Thread 0"));
+    assert.ok(!out.includes("[T] Thread 1"));
   });
 });

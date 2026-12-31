@@ -13,7 +13,7 @@ import { ctx, settingsRoot, withAgentBody, subscribeOnce } from "./ctx.js";
 import { normCol, isTemperature } from "./schema.js";
 import {
   clean, cleanEdited, firstNumber, firstLine, currentLine, clampColumn,
-  applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, prunePreserving, sceneCounts,
+  applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, sceneCounts,
   orderedTrackers, toolName, currentSummary,
 } from "./helpers.js";
 import * as cx from "./codex.js";
@@ -301,23 +301,28 @@ export async function updateTracker(t, onProgress = () => {}, autoOnly = false) 
         const aged = ageAndCapBullets(t, t.value ?? []);
         store.setValue(t.id, aged);
         const v = await askValue(
-          `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, otherwise reply none.`,
-          trackerHint(t,"Reply with one bullet in the format [desc] (w1-3, a0/10) only, or the word none. Existing bullets are immutable — do not rewrite, re-weight, or re-age them; only add a genuinely new hook."));
+          `Current "${name}": ${aged.join(" | ") || "(empty)"}\nAdd ONE new bullet if a strong, consequential hook was set up in the recent scene, or reply "remove: <desc>" if a bullet is no longer relevant, otherwise reply none.`,
+          trackerHint(t,'Reply with one bullet in the format [desc] (w1-3, a0/10) only, or "remove: <desc>" for a stale bullet, or the word none. Existing bullets are immutable — do not rewrite, re-weight, or re-age them; only add a genuinely new hook or remove a stale one.'));
         if (v && !/^none$/i.test(v.trim())) {
-          // Age once (already applied above); addBullet starts the new
-          // bullet at a0 and drops duplicates — cap only, no second aging.
-          store.setValue(t.id, dedupAndCapBullets(t, addBullet(aged, firstLine(v).trim())));
+          const raw = firstLine(v).trim();
+          if (/^remove:\s*(.+)$/i.test(raw)) {
+            store.setValue(t.id, removeBullet(aged, raw.replace(/^remove:\s*/i, "")));
+          } else {
+            // Age once (already applied above); addBullet starts the new
+            // bullet at a0 and drops duplicates — cap only, no second aging.
+            store.setValue(t.id, dedupAndCapBullets(t, addBullet(aged, raw)));
+          }
         }
         return true;
       }
       const items = (t.value ?? []).join(", ") || "(empty)";
+      const nb = t.config?.rules?.notebook;
       const v = await askValue(
         `Current "${name}": ${items}\nWhat is the updated "${name}" after the recent scene?`,
-        trackerHint(t,`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.`));
+        trackerHint(t,`Reply with a comma-separated list only — the current items of "${name}". Keep unchanged items, remove lost ones, add new ones.${nb ? " Every entry must start with [R], [T], or [D] followed by a space; code drops untagged and duplicate entries and prunes non-[R] entries over the limit." : ""}`));
       if (v) {
         let updated = firstLine(v).split(",").map((s) => s.trim()).filter(Boolean);
-        const nb = t.config?.rules?.notebook;
-        if (nb) updated = prunePreserving(updated, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
+        if (nb) updated = applyNotebookRules(t, updated);
         store.setValue(t.id, updated);
       }
       return !!v;

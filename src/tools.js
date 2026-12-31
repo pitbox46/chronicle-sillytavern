@@ -16,7 +16,7 @@ import * as store from "./store.js";
 import { ToolManager } from "../../../../tool-calling.js";
 import { normCol, isTemperature } from "./schema.js";
 import { clampInt, parseClock, isDateValue, advanceClock, advanceDate, isClock, isDate } from "./rules.js";
-import { clampColumn, applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, prunePreserving, toolName } from "./helpers.js";
+import { clampColumn, applyTablePostRules, ageAndCapBullets, dedupAndCapBullets, addBullet, removeBullet, applyNotebookRules, isNotebookTagged, normalizeNotebookKey, normalizeBulletKey, toolName } from "./helpers.js";
 import { emit } from "./bus.js";
 import { debug } from "./log.js";
 
@@ -101,7 +101,14 @@ export function buildParameters(t) {
     case "percent": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} (0-100) — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "progress": return { type: "object", additionalProperties: false, properties: { delta: { type: "integer", description: `Incremental change to ${t.name} amount — report the delta only; code adds it to the current value` } }, required: ["delta"] };
     case "list":
-      if (r.aging) return { type: "object", properties: { bullet: { type: "string", description: `One NEW ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none. Existing bullets are immutable — code ages them automatically; never rewrite or re-weight them` } }, required: [] };
+      if (r.aging) return { type: "object", properties: {
+        bullet: { type: "string", description: `One NEW ${t.name} bullet in format [desc] (w1-3, a0/10), or omit if none. Existing bullets are immutable — code ages them automatically; never rewrite or re-weight them` },
+        remove: { type: "array", items: { type: "string" }, description: `Descriptions of stale ${t.name} bullets to remove (exact description only). Code matches by normalized description; existing bullets are never rewritten.` },
+      }, required: [] };
+      if (r.notebook) return { type: "object", additionalProperties: false, properties: {
+        add: { type: "array", items: { type: "string", pattern: "^\\[(R|T|D)\\]\\s+" }, description: `Only new ${t.name} entries, each starting with [R] (reminder), [T] (thread), or [D] (debug) followed by a space. Untagged entries are rejected by code.` },
+        remove: { type: "array", items: { type: "string" }, description: `Only ${t.name} entries to remove (exact entry text)` },
+      }, required: [] };
       // Partial: only additions/removals — omitted items keep their current values.
       return { type: "object", additionalProperties: false, properties: {
         add: { type: "array", items: { type: "string" }, description: `Only new ${t.name} items to add` },
@@ -203,31 +210,47 @@ export function applyToolCall(t, args = {}) {
     }
     case "list": {
       if (r.aging) {
-        // Age once; addBullet starts the new bullet at a0 and drops
-        // duplicates — cap only, no second aging (mirrors Agenda's tick).
-        const aged = ageAndCapBullets(t, t.value ?? []);
+        // Age once; remove stale bullets, then addBullet starts the new
+        // bullet at a0 and drops duplicates — cap only, no second aging.
+        let current = ageAndCapBullets(t, t.value ?? []);
+        for (const rem of (Array.isArray(args.remove) ? args.remove : []).map((i) => String(i).trim()).filter(Boolean)) {
+          current = removeBullet(current, rem);
+        }
         const bullet = typeof args.bullet === "string" ? args.bullet.trim() : "";
         store.setValue(t.id, bullet && !/^none$/i.test(bullet)
-          ? dedupAndCapBullets(t, addBullet(aged, bullet)) : aged);
+          ? dedupAndCapBullets(t, addBullet(current, bullet)) : current);
         return true;
       }
       // Partial: merge only the reported changes; untouched items stay.
       if (Array.isArray(args.add) || Array.isArray(args.remove)) {
         let items = [...(t.value ?? [])];
         for (const rem of (args.remove ?? []).map((i) => String(i).trim()).filter(Boolean)) {
-          items = items.filter((x) => String(x).trim() !== rem);
+          // Notebook removals match by content (tag-insensitive);
+          // other lists match by exact text.
+          if (r.notebook) {
+            const key = normalizeNotebookKey(rem);
+            items = items.filter((x) => normalizeNotebookKey(x) !== key);
+          } else {
+            items = items.filter((x) => String(x).trim() !== rem);
+          }
         }
         for (const add of (args.add ?? []).map((i) => String(i).trim()).filter(Boolean)) {
-          if (!items.some((x) => String(x).trim() === add)) items.push(add);
+          // Notebook: untagged adds are rejected (schema + code);
+          // dedup by content. Other lists: dedup by normalized text.
+          if (r.notebook) {
+            if (!isNotebookTagged(add)) { debug("applyToolCall:list", `rejected untagged notebook add: ${JSON.stringify(add)}`); continue; }
+            if (items.some((x) => normalizeNotebookKey(x) === normalizeNotebookKey(add))) continue;
+            items.push(add);
+          } else if (!items.some((x) => normalizeBulletKey(x) === normalizeBulletKey(add))) {
+            items.push(add);
+          }
         }
-        const nb = r.notebook;
-        if (nb) items = prunePreserving(items, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
+        if (r.notebook) items = applyNotebookRules(t, items);
         store.setValue(t.id, items);
       } else if (Array.isArray(args.items)) {
         // Legacy full-array fallback (initial set only).
         let items = args.items.map((i) => String(i).trim()).filter(Boolean);
-        const nb = r.notebook;
-        if (nb) items = prunePreserving(items, nb.max ?? t.config.keepLast ?? 10, nb.preservePrefix ?? "[R]");
+        if (r.notebook) items = applyNotebookRules(t, items);
         store.setValue(t.id, items);
       }
       return true;
